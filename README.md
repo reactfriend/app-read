@@ -59,6 +59,20 @@ app-read/
 - 所有可点区域 ≥ 44pt；图标统一 SF Symbols；工具条走 `safeAreaInset`，不用浮动胶囊。
 - 详细规则见项目 Skill `filereader-ios-ui`（含 5 套主题的语义映射表与禁止写法）。
 
+## 项目内 Skills
+
+`.claude/skills/` 随仓库一起走，换机器、换工具（Claude Code / 其他支持 SKILL.md 的 Agent）都能直接读到：
+
+| Skill | 什么时候用 |
+| --- | --- |
+| `filereader-spec` | 判断某需求能不能做、核对文档口径、避免重提已被否决的方案 |
+| `filereader-swift-arch` | 新增 Swift 文件、改模块、决定逻辑放 Core 还是 UI |
+| `filereader-ios-ui` | 改界面、配色、字号、按钮、导航、阅读器工具条 |
+| `filereader-unverified-delivery` | 无 Xcode 环境下交付，说明哪些已验证哪些没有 |
+| `mobile-ios-design` | 通用 HIG 基线（第三方，MIT，来源 wshobson/agents） |
+
+项目内的副本用相对路径表述（"本仓库根目录"、`docs/当前需求规格.md`），仓库移动位置不需要改内容；用户级 `.user_skills/` 里保留同名副本供其他会话使用。
+
 ## 验证边界
 
 | 项目 | 状态 |
