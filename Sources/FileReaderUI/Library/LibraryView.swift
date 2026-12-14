@@ -12,6 +12,7 @@ public struct LibraryView: View {
     @State private var showNewFolder = false
     @State private var openFile: LibraryStore.Item?
     @State private var alertMessage: String?
+    @State private var pendingDelete: LibraryStore.Item?
 
     public init() {}
 
@@ -22,6 +23,15 @@ public struct LibraryView: View {
                     Section("文件夹") {
                         ForEach(store.folders) { folder in
                             FolderRow(item: folder)
+                                .contentShape(Rectangle())
+                                .contextMenu {
+                                    Button("删除", systemImage: "trash", role: .destructive) {
+                                        pendingDelete = folder
+                                    }
+                                }
+                                .swipeActions {
+                                    Button("删除", role: .destructive) { pendingDelete = folder }
+                                }
                         }
                     }
                 }
@@ -43,6 +53,14 @@ public struct LibraryView: View {
                             }
                             .buttonStyle(.plain)
                             .accessibilityHint("打开阅读")
+                            .contextMenu {
+                                Button("删除", systemImage: "trash", role: .destructive) {
+                                    pendingDelete = file
+                                }
+                            }
+                            .swipeActions {
+                                Button("删除", role: .destructive) { pendingDelete = file }
+                            }
                         }
                     }
                 }
@@ -105,11 +123,42 @@ public struct LibraryView: View {
             } message: {
                 Text(alertMessage ?? "")
             }
+            .confirmationDialog(
+                "删除「\(pendingDelete?.name ?? "")」？",
+                isPresented: Binding(
+                    get: { pendingDelete != nil },
+                    set: { if !$0 { pendingDelete = nil } }
+                ),
+                titleVisibility: .visible
+            ) {
+                Button("移入回收站", role: .destructive) { movePendingItemToTrash() }
+                Button("取消", role: .cancel) { pendingDelete = nil }
+            } message: {
+                Text("会保留 30 天，可在「设置 → 回收站」恢复")
+            }
             .task { store.reload() }
             .refreshable { store.reload() }
             .fullScreenCover(item: $openFile) { file in
                 ReaderView(fileURL: file.url)
             }
+        }
+    }
+
+    /// 删除 = 移进回收站，不做物理删除（文档 §4.3）。
+    private func movePendingItemToTrash() {
+        guard let item = pendingDelete else { return }
+        pendingDelete = nil
+        do {
+            _ = try TrashStore(rootURL: store.rootURL).moveToTrash(
+                at: item.url,
+                isDirectory: item.isDirectory,
+                relativePath: item.name
+            )
+            store.reload()
+        } catch let error as TrashError {
+            alertMessage = error.message
+        } catch {
+            alertMessage = "删除失败：\(error.localizedDescription)"
         }
     }
 }

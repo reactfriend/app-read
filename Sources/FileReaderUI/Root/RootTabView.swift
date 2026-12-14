@@ -1,6 +1,7 @@
 import SwiftUI
+import FileReaderCore
 
-/// 底部三 Tab：文件库 / 最近阅读 / 设置（文档 §5）。
+/// 底部三 Tab：文件库 / 最近阅读 / 设置（文档 §3）。
 public struct RootTabView: View {
 
     public init() {}
@@ -16,5 +17,15 @@ public struct RootTabView: View {
             SettingsView()
                 .tabItem { Label("设置", systemImage: "gearshape") }
         }
+        .task {
+            // 文档 §4.3 / §4.4：启动时做一次回收站惰性清理，过期条目直接删掉
+            purgeExpiredTrash()
+        }
+    }
+
+    private func purgeExpiredTrash() {
+        let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSTemporaryDirectory())
+        _ = TrashStore(rootURL: documents).purgeExpired()
     }
 }

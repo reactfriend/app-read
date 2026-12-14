@@ -145,39 +145,167 @@ public struct SettingsView: View {
     }
 }
 
-/// 回收站：占位实现，仅列出沙盒内 `.trash` 目录中的文件（删除流程尚未接入）。
+/// 回收站：读取沙盒 `.trash`，支持恢复、单条彻底删除、清空（文档 §4.3）。
 struct RecycleBinView: View {
+
     @Environment(\.dismiss) private var dismiss
 
-    private var trashURL: URL {
-        let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+    @State private var entries: [TrashEntry] = []
+    @State private var pendingPurge: TrashEntry?
+    @State private var confirmEmpty = false
+    @State private var message: String?
+
+    private var rootURL: URL {
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSTemporaryDirectory())
-        return documents.appendingPathComponent(".trash", isDirectory: true)
     }
+
+    private var store: TrashStore { TrashStore(rootURL: rootURL) }
 
     var body: some View {
         NavigationStack {
-            List {
-                let items = (try? FileManager.default.contentsOfDirectory(
-                    at: trashURL,
-                    includingPropertiesForKeys: [.contentModificationDateKey],
-                    options: [.skipsHiddenFiles]
-                )) ?? []
-
-                if items.isEmpty {
-                    ContentUnavailableView("回收站是空的", systemImage: "trash", description: Text("删除的文件会在这里保留 30 天"))
+            Group {
+                if entries.isEmpty {
+                    ContentUnavailableView(
+                        "回收站是空的",
+                        systemImage: "trash",
+                        description: Text("删除的文件会在这里保留 30 天，到期自动清理")
+                    )
                 } else {
-                    ForEach(items, id: \.self) { url in
-                        Text(url.lastPathComponent)
+                    List {
+                        ForEach(entries) { entry in
+                            row(entry)
+                                .swipeActions(edge: .trailing) {
+                                    Button("删除", role: .destructive) { pendingPurge = entry }
+                                }
+                                .swipeActions(edge: .leading) {
+                                    Button("恢复", systemImage: "arrow.uturn.backward") { restore(entry) }
+                                        .tint(.accentColor)
+                                }
+                        }
                     }
+                    .listStyle(.insetGrouped)
                 }
             }
             .navigationTitle("回收站")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("关闭") { dismiss() }
                 }
+                ToolbarItem(placement: .primaryAction) {
+                    Button("清空", role: .destructive) { confirmEmpty = true }
+                        .disabled(entries.isEmpty)
+                }
             }
+            .task { reload() }
+            .confirmationDialog(
+                "彻底删除「\(pendingPurge?.name ?? "")」？",
+                isPresented: Binding(
+                    get: { pendingPurge != nil },
+                    set: { if !$0 { pendingPurge = nil } }
+                ),
+                titleVisibility: .visible
+            ) {
+                Button("彻底删除", role: .destructive) { purgePending() }
+                Button("取消", role: .cancel) { pendingPurge = nil }
+            } message: {
+                Text("删除后无法恢复")
+            }
+            .confirmationDialog(
+                "清空回收站？",
+                isPresented: $confirmEmpty,
+                titleVisibility: .visible
+            ) {
+                Button("清空 \(entries.count) 项", role: .destructive) { emptyTrash() }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("共 \(entries.count) 项，删除后无法恢复")
+            }
+            .alert("提示", isPresented: Binding(
+                get: { message != nil },
+                set: { if !$0 { message = nil } }
+            )) {
+                Button("好", role: .cancel) { message = nil }
+            } message: {
+                Text(message ?? "")
+            }
+        }
+    }
+
+    private func row(_ entry: TrashEntry) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: entry.isDirectory ? "folder" : "doc")
+                .font(Tokens.textStyle(.body))
+                .foregroundStyle(.tint)
+                .frame(width: 28, alignment: .center)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(entry.name)
+                    .font(Tokens.textStyle(.body))
+                    .lineLimit(1)
+                Text(subtitle(for: entry))
+                    .font(Tokens.textStyle(.footnote))
+                    .foregroundStyle(.secondary)
+            }
+
+            Spacer(minLength: 0)
+        }
+        .frame(minHeight: Tokens.minHitTarget)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
+
+    private func subtitle(for entry: TrashEntry) -> String {
+        let days = store.remainingDays(for: entry)
+        let dayText = days > 0 ? "剩余 \(days) 天" : "即将清理"
+        return "\(dayText) · 删除于 \(entry.deletedAt.formatted(date: .abbreviated, time: .shortened))"
+    }
+
+    private func reload() {
+        entries = store.load()
+    }
+
+    private func restore(_ entry: TrashEntry) {
+        do {
+            switch try store.restore(entry) {
+            case .restored(let url):
+                message = "已恢复到文件库：「\(url.lastPathComponent)」"
+            case .renamed(_, let newName):
+                message = "原位置已有同名文件，已恢复为「\(newName)」"
+            case .fellBackToRoot(let url):
+                message = "原文件夹已不存在，已恢复到文件库根目录：「\(url.lastPathComponent)」"
+            }
+            reload()
+        } catch let error as TrashError {
+            message = error.message
+        } catch {
+            message = "恢复失败：\(error.localizedDescription)"
+        }
+    }
+
+    private func purgePending() {
+        guard let entry = pendingPurge else { return }
+        pendingPurge = nil
+        do {
+            try store.purge(entry)
+            reload()
+        } catch let error as TrashError {
+            message = error.message
+        } catch {
+            message = "删除失败：\(error.localizedDescription)"
+        }
+    }
+
+    private func emptyTrash() {
+        do {
+            let count = try store.empty()
+            message = "已清空 \(count) 项"
+            reload()
+        } catch let error as TrashError {
+            message = error.message
+        } catch {
+            message = "清空失败：\(error.localizedDescription)"
         }
     }
 }
