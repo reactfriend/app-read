@@ -258,7 +258,7 @@ struct RecycleBinView: View {
 
     private func subtitle(for entry: TrashEntry) -> String {
         let days = store.remainingDays(for: entry)
-        let dayText = days > 0 ? "剩余 \(days) 天" : "即将清理"
+        let dayText = days > 0 ? "剩余 \(days) 天" : "今天到期"
         return "\(dayText) · 删除于 \(entry.deletedAt.formatted(date: .abbreviated, time: .shortened))"
     }
 

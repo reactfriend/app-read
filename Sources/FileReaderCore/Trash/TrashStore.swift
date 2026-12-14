@@ -10,6 +10,9 @@ import Foundation
 /// 元数据存 `.trash/manifest.json`：本期还没有 SwiftData 容器（文档 §12 的持久化层在 P0-5 接），
 /// 用旁挂 JSON 先落地行为，接口是 `load / moveToTrash / restore / purge / empty`，
 /// 之后换成 SwiftData 只替换存储实现，不改调用方。
+///
+/// 时间字段固定用 ISO 8601 字符串（`dateEncodingStrategy = .iso8601`），
+/// 避免默认的「2001 起算秒数」这种隐式口径；P0-5 迁移时按同一格式解析。
 public struct TrashEntry: Codable, Identifiable, Equatable, Sendable {
 
     public let id: UUID
@@ -85,22 +88,39 @@ public struct TrashStore {
 
     // MARK: - 读取
 
-    /// 读取回收站。顺带剔除「清单里有、文件已不在」的脏条目。
+    /// 读取回收站。
+    ///
+    /// 双向对账：
+    /// - 清单有、文件不在 → 剔除条目
+    /// - 文件在、清单没有（原子写失败或崩溃导致）→ 删除该文件，因为它没有原路径，无法恢复
+    ///
+    /// 清单本身解不开时**不扫目录**，先把坏清单改名备份，避免把可抢救的文件当成孤儿删掉。
     public func load() -> [TrashEntry] {
-        guard let data = try? Data(contentsOf: manifestURL),
-              let entries = try? JSONDecoder().decode([TrashEntry].self, from: data) else {
+        switch decodeManifest() {
+        case .missing:
+            sweepOrphans(known: [])
             return []
+
+        case .corrupt:
+            backUpCorruptManifest()
+            return []
+
+        case .ok(let entries):
+            let alive = entries.filter { entry in
+                fileManager.fileExists(atPath: storedURL(for: entry).path)
+            }
+            sweepOrphans(known: alive.map(\.storedName))
+            if alive.count != entries.count {
+                try? persist(alive)
+            }
+            return alive.sorted { $0.deletedAt > $1.deletedAt }
         }
-        let alive = entries.filter { entry in
-            fileManager.fileExists(atPath: storedURL(for: entry).path)
-        }
-        if alive.count != entries.count {
-            try? persist(alive)
-        }
-        return alive.sorted { $0.deletedAt > $1.deletedAt }
     }
 
-    /// 距离自动清理还剩几天（已过期返回 0）。
+    /// 距离自动清理还剩几天。
+    ///
+    /// 口径写死：`ceil`（不足一天按一天算），删除当刻是 `retentionDays`（30）；
+    /// 恰好到点或已过点为 `0`，UI 文案为「今天到期」。边界值见 `TrashStoreTests`。
     public func remainingDays(for entry: TrashEntry, now: Date = Date()) -> Int {
         guard let deadline = Calendar(identifier: .gregorian).date(
             byAdding: .day,
@@ -146,9 +166,14 @@ public struct TrashStore {
             storedName: stored
         )
 
-        var entries = load()
+        // 先把新条目写进清单，再做孤儿清扫，否则刚移进来的文件会被当成孤儿删掉
+        if case .corrupt = decodeManifest() {
+            backUpCorruptManifest()
+        }
+        var entries = readEntries()
         entries.insert(entry, at: 0)
         try persist(entries)
+        sweepOrphans(known: entries.map(\.storedName))
         return entry
     }
 
@@ -264,6 +289,48 @@ public struct TrashStore {
 
     // MARK: - 内部
 
+    private enum ManifestState {
+        case missing
+        case corrupt
+        case ok([TrashEntry])
+    }
+
+    private func decodeManifest() -> ManifestState {
+        guard fileManager.fileExists(atPath: manifestURL.path) else { return .missing }
+        guard let data = try? Data(contentsOf: manifestURL),
+              let entries = try? Self.makeDecoder().decode([TrashEntry].self, from: data) else {
+            return .corrupt
+        }
+        return .ok(entries)
+    }
+
+    /// 只读清单并剔除死条目，不做孤儿清扫；供写入路径先落盘再清扫。
+    private func readEntries() -> [TrashEntry] {
+        guard case .ok(let entries) = decodeManifest() else { return [] }
+        return entries.filter { fileManager.fileExists(atPath: storedURL(for: $0).path) }
+    }
+
+    /// 清单损坏时改名留存，便于事后人工抢救；不参与孤儿清扫（名字以 `manifest` 开头）。
+    private func backUpCorruptManifest() {
+        let stamp = Int(Date().timeIntervalSince1970)
+        let backup = trashURL.appendingPathComponent("manifest.corrupt-\(stamp).json")
+        try? fileManager.moveItem(at: manifestURL, to: backup)
+    }
+
+    /// 删除回收站目录里不在清单中的文件（`manifest*` 除外）。
+    private func sweepOrphans(known: [String]) {
+        var isDir: ObjCBool = false
+        guard fileManager.fileExists(atPath: trashURL.path, isDirectory: &isDir), isDir.boolValue else {
+            return
+        }
+        let whitelist = Set(known)
+        let names = (try? fileManager.contentsOfDirectory(atPath: trashURL.path)) ?? []
+        for name in names {
+            if name.hasPrefix("manifest") || whitelist.contains(name) { continue }
+            try? fileManager.removeItem(at: trashURL.appendingPathComponent(name))
+        }
+    }
+
     private func storedURL(for entry: TrashEntry) -> URL {
         trashURL.appendingPathComponent(entry.storedName)
     }
@@ -276,26 +343,52 @@ public struct TrashStore {
 
     private func ensureTrashExists() throws {
         var isDir: ObjCBool = false
-        if fileManager.fileExists(atPath: trashURL.path, isDirectory: &isDir), isDir.boolValue {
-            return
+        if !(fileManager.fileExists(atPath: trashURL.path, isDirectory: &isDir) && isDir.boolValue) {
+            do {
+                try fileManager.createDirectory(at: trashURL, withIntermediateDirectories: true)
+            } catch {
+                throw TrashError.moveFailed(error.localizedDescription)
+            }
         }
-        do {
-            try fileManager.createDirectory(at: trashURL, withIntermediateDirectories: true)
-        } catch {
-            throw TrashError.moveFailed(error.localizedDescription)
-        }
+        excludeFromBackup()
+    }
+
+    /// `Documents/` 默认进 iCloud 备份：回收站里是被用户「删掉」的东西，
+    /// 不该继续占用户的备份空间，也不该让「删除」名不副实。每次写入前重新断言一次，
+    /// 覆盖早期版本已存在、却没有标记的目录。
+    private func excludeFromBackup() {
+        var url = trashURL
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? url.setResourceValues(values)
     }
 
     private func persist(_ entries: [TrashEntry]) throws {
         try ensureTrashExists()
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        let data = try encoder.encode(entries)
+        let data: Data
+        do {
+            data = try Self.makeEncoder().encode(entries)
+        } catch {
+            throw TrashError.moveFailed("回收站清单编码失败")
+        }
         do {
             try data.write(to: manifestURL, options: .atomic)
         } catch {
             throw TrashError.moveFailed(error.localizedDescription)
         }
+    }
+
+    private static func makeEncoder() -> JSONEncoder {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        return encoder
+    }
+
+    private static func makeDecoder() -> JSONDecoder {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return decoder
     }
 
     private func byteSize(at url: URL, isDirectory: Bool) -> Int64 {

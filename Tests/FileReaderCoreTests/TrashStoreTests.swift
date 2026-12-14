@@ -157,4 +157,140 @@ struct TrashStoreTests {
         #expect(store.remainingDays(for: entry) == ImportLimits.trashRetentionDays)
         #expect(store.remainingDays(for: entry, now: Date().addingTimeInterval(31 * 86_400)) == 0)
     }
+
+    // MARK: - 边界与自愈
+
+    @Test func remainingDaysUsesCeilingAndZeroAtDeadline() {
+        let now = Date()
+        let store = TrashStore(rootURL: URL(fileURLWithPath: "/tmp/unused"))
+
+        func entry(deletedSecondsAgo seconds: TimeInterval) -> TrashEntry {
+            TrashEntry(
+                id: UUID(),
+                originalRelativePath: "x.txt",
+                name: "x.txt",
+                isDirectory: false,
+                deletedAt: now.addingTimeInterval(-seconds),
+                byteSize: 1,
+                storedName: "x"
+            )
+        }
+
+        // 不足一天按一天算
+        #expect(store.remainingDays(for: entry(deletedSecondsAgo: 1), now: now) == 30)
+        #expect(store.remainingDays(for: entry(deletedSecondsAgo: 29.5 * 86_400), now: now) == 1)
+        #expect(store.remainingDays(for: entry(deletedSecondsAgo: 30 * 86_400 - 1), now: now) == 1)
+        // 恰好到点、已过点都是 0（UI 文案「今天到期」）
+        #expect(store.remainingDays(for: entry(deletedSecondsAgo: 30 * 86_400), now: now) == 0)
+        #expect(store.remainingDays(for: entry(deletedSecondsAgo: 30 * 86_400 + 5), now: now) == 0)
+    }
+
+    @Test func restoreKeepsIncrementingWhenSeveralCandidatesTaken() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let file = try writeFile("a.txt", in: root, text: "trashed")
+        let store = TrashStore(rootURL: root)
+        _ = try store.moveToTrash(at: file, isDirectory: false)
+
+        try writeFile("a.txt", in: root, text: "one")
+        try writeFile("a 1.txt", in: root, text: "two")
+
+        let entry = try #require(store.load().first)
+        let outcome = try store.restore(entry)
+
+        // 不能一次失败就放弃，要递增到 a 2.txt
+        #expect(outcome == .renamed(url: root.appendingPathComponent("a 2.txt"), newName: "a 2.txt"))
+        let restored = try String(contentsOf: root.appendingPathComponent("a 2.txt"), encoding: .utf8)
+        #expect(restored == "trashed")
+        // 两个占位文件都没被动
+        let first = try String(contentsOf: root.appendingPathComponent("a.txt"), encoding: .utf8)
+        let second = try String(contentsOf: root.appendingPathComponent("a 1.txt"), encoding: .utf8)
+        #expect(first == "one")
+        #expect(second == "two")
+    }
+
+    @Test func moveToTrashSurvivesOrphanSweep() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let file = try writeFile("solo.txt", in: root)
+        let store = TrashStore(rootURL: root)
+        let entry = try store.moveToTrash(at: file, isDirectory: false)
+
+        // 刚移进来的文件不能在写入后立刻被当成孤儿清扫掉
+        #expect(store.load().map(\.id) == [entry.id])
+        #expect(FileManager.default.fileExists(atPath: store.trashURL.appendingPathComponent(entry.storedName).path))
+    }
+
+    @Test func loadSweepsFilesMissingFromManifest() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let file = try writeFile("kept.txt", in: root)
+        let store = TrashStore(rootURL: root)
+        let entry = try store.moveToTrash(at: file, isDirectory: false)
+
+        // 清单外的孤儿（模拟原子写失败或崩溃）
+        let stray = store.trashURL.appendingPathComponent("stray.txt")
+        try Data("orphan".utf8).write(to: stray)
+
+        let loaded = store.load()
+
+        #expect(loaded.map(\.id) == [entry.id])
+        #expect(FileManager.default.fileExists(atPath: stray.path) == false)
+    }
+
+    @Test func corruptManifestIsBackedUpInsteadOfSweepingFiles() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let file = try writeFile("keep.txt", in: root)
+        let store = TrashStore(rootURL: root)
+        let entry = try store.moveToTrash(at: file, isDirectory: false)
+
+        // 把清单写坏
+        try Data("{ not json".utf8).write(to: store.trashURL.appendingPathComponent("manifest.json"))
+        let stored = store.trashURL.appendingPathComponent(entry.storedName)
+
+        let loaded = store.load()
+
+        #expect(loaded.isEmpty)
+        // 文件不能因为清单坏了就被删
+        #expect(FileManager.default.fileExists(atPath: stored.path))
+        // 坏清单改名留存
+        #expect(FileManager.default.fileExists(atPath: store.trashURL.appendingPathComponent("manifest.json").path) == false)
+        let names = try FileManager.default.contentsOfDirectory(atPath: store.trashURL.path)
+        #expect(names.contains { $0.hasPrefix("manifest.corrupt-") })
+    }
+
+    @Test func manifestStoresISO8601Dates() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let file = try writeFile("time.txt", in: root)
+        let store = TrashStore(rootURL: root)
+        _ = try store.moveToTrash(at: file, isDirectory: false)
+
+        let text = try String(
+            contentsOf: store.trashURL.appendingPathComponent("manifest.json"),
+            encoding: .utf8
+        )
+        // ISO 8601：形如 2026-10-13T08:00:00Z，而不是 2001 起算的浮点数
+        #expect(text.contains("deletedAt"))
+        let isoPattern = try Regex(#""deletedAt"\s*:\s*"\d{4}-\d{2}-\d{2}T"#)
+        #expect(text.firstMatch(of: isoPattern) != nil)
+    }
+
+    @Test func trashDirectoryIsExcludedFromICloudBackup() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let file = try writeFile("backup.txt", in: root)
+        let store = TrashStore(rootURL: root)
+        _ = try store.moveToTrash(at: file, isDirectory: false)
+
+        let values = try store.trashURL.resourceValues(forKeys: [.isExcludedFromBackupKey])
+        #expect(values.isExcludedFromBackup == true)
+    }
 }
