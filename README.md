@@ -71,7 +71,7 @@ app-read/
 | `filereader-unverified-delivery` | 无 Xcode 环境下交付，说明哪些已验证哪些没有 |
 | `mobile-ios-design` | 通用 HIG 基线（第三方，MIT，来源 wshobson/agents） |
 
-项目内的副本用相对路径表述（"本仓库根目录"、`docs/当前需求规格.md`），仓库移动位置不需要改内容；用户级 `.user_skills/` 里保留同名副本供其他会话使用。
+内容用相对路径表述（"本仓库根目录"、`docs/当前需求规格.md`），仓库移动位置不需要改内容。这里是这 5 个 Skill 的**唯一副本**——用户级 `.user_skills/` 下的同名目录已移除，避免两处漂移；改规则只改这里。
 
 ## 验证边界
 
