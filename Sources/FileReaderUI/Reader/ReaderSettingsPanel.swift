@@ -69,6 +69,21 @@ struct ReaderSettingsPanel: View {
                 .labelsHidden()
             }
 
+            row("亮度") {
+                Slider(value: Binding(
+                    get: { settings.brightness },
+                    set: { settings = settings.setting(brightness: $0) }
+                ), in: ReaderSettings.brightnessRange, step: 0.01)
+                .accessibilityLabel("屏幕亮度")
+                .accessibilityValue("\(Int(settings.brightness * 100))%")
+
+                Text("\(Int(settings.brightness * 100))%")
+                    .font(Tokens.textStyle(.body))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .frame(minWidth: 44, alignment: .trailing)
+            }
+
             row("翻页") {
                 Picker("翻页方式", selection: Binding(
                     get: { settings.pageTurnMode },

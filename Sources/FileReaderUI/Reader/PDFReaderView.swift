@@ -2,26 +2,38 @@
 import SwiftUI
 import PDFKit
 import UIKit
+import SwiftData
 import FileReaderCore
 
 /// PDF 阅读器（文档 §6）：PDFKit 正文 + 划选批注工具条 + 批注列表 + 显隐开关 + 写回保存。
 ///
 /// 工具栏默认隐藏、点页面唤出；批注相关全部走 `PDFAnnotationController`，视图不直接改 `PDFAnnotation`。
+/// 旁挂记录（最近阅读、待同步标记）统一走 `ReaderSessionStore`。
 public struct PDFReaderView: View {
 
     public let fileURL: URL
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.modelContext) private var modelContext
+
     @State private var settingsStore = SettingsStore()
+    @State private var session: ReaderSessionStore?
     @State private var document: PDFDocument?
     @State private var controller: PDFAnnotationController?
     @State private var settings: ReaderSettings?
+    @State private var brightness = BrightnessController()
 
     @State private var showToolbar = false
     @State private var showPanel = false
     @State private var showExitChoice = false
     @State private var showAnnotationList = false
     @State private var saveError: String?
+    @State private var crashNotice: String?
+
+    /// 本轮改动计数：弹窗里的 N 与明细。落库的记录只是崩溃兜底，界面以这里为准。
+    @State private var tally = EditTally()
+    @State private var currentPageIndex = 0
+    @State private var pageCount = 0
 
     // 划选态：选区 + 选区在 PDFView 视图坐标里的矩形（用来定位浮动工具条）
     @State private var selection: PDFSelection?
@@ -50,7 +62,8 @@ public struct PDFReaderView: View {
             }
         }
         .background(Color.black.ignoresSafeArea())
-        .task { load() }
+        .task { prepare() }
+        .onDisappear { brightness.restore() }
     }
 
     // MARK: - 主体
@@ -80,6 +93,9 @@ public struct PDFReaderView: View {
                         selection = newSelection
                         selectionRect = newSelection == nil ? .zero : rect
                     }
+                },
+                onPageChanged: { index, total in
+                    recordProgress(pageIndex: index, pageCount: total)
                 }
             )
             .ignoresSafeArea()
@@ -119,7 +135,7 @@ public struct PDFReaderView: View {
         }
         .sheet(isPresented: $showPanel) {
             ReaderSettingsPanel(settings: binding(fallback: settings))
-                .presentationDetents([.height(300)])
+                .presentationDetents([.height(340)])
                 .presentationDragIndicator(.visible)
         }
         .sheet(isPresented: $showAnnotationList) {
@@ -129,6 +145,11 @@ public struct PDFReaderView: View {
                 onJump: { pageIndex, bounds in
                     jump = PDFJump(pageIndex: pageIndex, bounds: bounds)
                     showAnnotationList = false
+                },
+                onEdit: { deleted in
+                    guard deleted > 0 else { return }
+                    tally.deleted += deleted
+                    session?.recordEdit(fileURL: fileURL, deleted: deleted)
                 }
             )
         }
@@ -142,12 +163,12 @@ public struct PDFReaderView: View {
         } message: {
             Text("评论挂在选区末尾，随批注一起写回文件")
         }
-        .confirmationDialog("有批注修改尚未保存到文件", isPresented: $showExitChoice, titleVisibility: .visible) {
+        .confirmationDialog(exitTitle, isPresented: $showExitChoice, titleVisibility: .visible) {
             Button("保存并退出") { saveThenExit(controller) }
-            Button("放弃修改", role: .destructive) { dismiss() }
+            Button("放弃修改", role: .destructive) { discardAndExit() }
             Button("继续阅读", role: .cancel) {}
         } message: {
-            Text("离开后未保存的批注修改不会保留")
+            Text(exitMessage)
         }
         .alert("保存失败", isPresented: Binding(
             get: { saveError != nil },
@@ -157,6 +178,31 @@ public struct PDFReaderView: View {
         } message: {
             Text(saveError ?? "")
         }
+        .alert("上次未保存的批注", isPresented: Binding(
+            get: { crashNotice != nil },
+            set: { if !$0 { crashNotice = nil } }
+        )) {
+            Button("知道了", role: .cancel) { crashNotice = nil }
+        } message: {
+            Text(crashNotice ?? "")
+        }
+        .onChange(of: settings.brightness) { _, newValue in
+            brightness.apply(newValue)
+        }
+        .onAppear { brightness.apply(settings.brightness) }
+    }
+
+    // MARK: - 退出弹窗文案（文档 §6.3：标题带 N，正文带明细）
+
+    private var exitTitle: String {
+        if let summary = session?.pendingSummary(for: fileURL) { return summary.title }
+        return "有 \(tally.total) 处批注修改尚未保存到文件"
+    }
+
+    private var exitMessage: String {
+        let detail = session?.pendingSummary(for: fileURL)?.detail ?? tally.summary
+        if detail == "无改动" { return "离开后未保存的批注修改不会保留" }
+        return "\(detail)。离开后未保存的批注修改不会保留"
     }
 
     // MARK: - 主工具栏
@@ -244,7 +290,11 @@ public struct PDFReaderView: View {
         color: UIColor,
         controller: PDFAnnotationController
     ) {
-        _ = controller.addLineMarkup(selection: selection, type: type, color: color)
+        let created = controller.addLineMarkup(selection: selection, type: type, color: color)
+        if !created.isEmpty {
+            tally.added += 1
+            session?.recordEdit(fileURL: fileURL, added: 1)
+        }
         clearSelection()
     }
 
@@ -262,6 +312,8 @@ public struct PDFReaderView: View {
                 text: text,
                 color: .systemOrange
             )
+            tally.added += 1
+            session?.recordEdit(fileURL: fileURL, added: 1)
         }
         commentTarget = nil
         clearSelection()
@@ -274,13 +326,31 @@ public struct PDFReaderView: View {
         selectionRect = .zero
     }
 
-    // MARK: - 载入 / 保存
+    // MARK: - 载入 / 保存 / 进度
 
-    private func load() {
+    private func prepare() {
+        let store = ReaderSessionStore(context: modelContext)
+        session = store
+        load(store)
+    }
+
+    private func load(_ store: ReaderSessionStore) {
         guard let document = PDFDocument(url: fileURL) else { return }
         self.document = document
         self.controller = PDFAnnotationController(document: document)
-        self.settings = settingsStore.settings(for: fileURL)
+        let loaded = settingsStore.settings(for: fileURL)
+        self.settings = loaded
+
+        pageCount = document.pageCount
+        store.markOpened(fileURL: fileURL, pageIndex: 0, pageCount: document.pageCount)
+        // 打开时消费一次：上次崩溃留下的标记只提示、不提供恢复（文档 §6.3）
+        crashNotice = store.consumeCrashNotice(for: fileURL)
+    }
+
+    private func recordProgress(pageIndex: Int, pageCount total: Int) {
+        currentPageIndex = pageIndex
+        pageCount = total
+        session?.updateProgress(fileURL: fileURL, pageIndex: pageIndex, pageCount: total)
     }
 
     private func binding(fallback: ReaderSettings) -> Binding<ReaderSettings> {
@@ -298,6 +368,8 @@ public struct PDFReaderView: View {
             _ = try controller.save(to: fileURL)
             showExitChoice = false
             saveError = nil
+            tally.reset()
+            session?.markSaved(fileURL: fileURL)
         } catch let error as PDFAnnotationError {
             // 写回失败时 hasUnsavedChanges 仍为 true，用户可重试或放弃
             showExitChoice = false
@@ -311,6 +383,36 @@ public struct PDFReaderView: View {
     private func saveThenExit(_ controller: PDFAnnotationController) {
         save(controller)
         if !controller.hasUnsavedChanges { dismiss() }
+    }
+
+    /// 放弃：清掉旁挂标记，视图销毁后 PDFDocument 也跟着释放，再打开就是磁盘上的原文件。
+    private func discardAndExit() {
+        tally.reset()
+        session?.markDiscarded(fileURL: fileURL)
+        dismiss()
+    }
+}
+
+/// 本轮改动计数（新增 / 修改 / 删除）。
+struct EditTally: Equatable {
+    var added = 0
+    var updated = 0
+    var deleted = 0
+
+    var total: Int { added + updated + deleted }
+
+    var summary: String {
+        var parts: [String] = []
+        if added > 0 { parts.append("新增 \(added)") }
+        if updated > 0 { parts.append("修改 \(updated)") }
+        if deleted > 0 { parts.append("删除 \(deleted)") }
+        return parts.isEmpty ? "无改动" : parts.joined(separator: " · ")
+    }
+
+    mutating func reset() {
+        added = 0
+        updated = 0
+        deleted = 0
     }
 }
 

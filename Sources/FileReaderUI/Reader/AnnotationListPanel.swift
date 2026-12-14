@@ -11,6 +11,8 @@ struct AnnotationListPanel: View {
     let document: PDFDocument
     let controller: PDFAnnotationController
     let onJump: (Int, CGRect) -> Void
+    /// 删除批注后回传条数，供父视图累计「待保存 N 处」。
+    var onEdit: (Int) -> Void = { _ in }
 
     @Environment(\.dismiss) private var dismiss
     @State private var pendingClear = false
@@ -109,7 +111,8 @@ struct AnnotationListPanel: View {
                             .buttonStyle(.plain)
                             .swipeActions {
                                 Button("删除", role: .destructive) {
-                                    controller.remove([row.annotation])
+                                    let removed = controller.remove([row.annotation])
+                                    onEdit(removed)
                                 }
                             }
                         }
@@ -130,7 +133,8 @@ struct AnnotationListPanel: View {
             }
             .confirmationDialog("删除全部批注？", isPresented: $pendingClear, titleVisibility: .visible) {
                 Button("删除 \(rows.count) 处", role: .destructive) {
-                    controller.remove(rows.map(\.annotation))
+                    let removed = controller.remove(rows.map(\.annotation))
+                    onEdit(removed)
                 }
                 Button("取消", role: .cancel) {}
             } message: {

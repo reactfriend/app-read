@@ -23,6 +23,8 @@ struct PDFKitRepresentable: UIViewRepresentable {
     let jump: PDFJump?
     let onTap: () -> Void
     let onSelectionChanged: (PDFSelection?, CGRect) -> Void
+    /// 页码变化：最近阅读的进度靠它记录（文档 §5）。
+    let onPageChanged: (Int, Int) -> Void
 
     func makeUIView(context: Context) -> PDFView {
         let view = PDFView()
@@ -41,12 +43,15 @@ struct PDFKitRepresentable: UIViewRepresentable {
         view.addGestureRecognizer(tap)
 
         context.coordinator.bind(view: view)
+        context.coordinator.onPageChanged = onPageChanged
+        context.coordinator.reportCurrentPage(in: view)
         return view
     }
 
     func updateUIView(_ view: PDFView, context: Context) {
         context.coordinator.onTap = onTap
         context.coordinator.onSelectionChanged = onSelectionChanged
+        context.coordinator.onPageChanged = onPageChanged
 
         if view.document !== document { view.document = document }
         if view.backgroundColor != background { view.backgroundColor = background }
@@ -57,27 +62,42 @@ struct PDFKitRepresentable: UIViewRepresentable {
     }
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(onTap: onTap, onSelectionChanged: onSelectionChanged)
+        Coordinator(
+            onTap: onTap,
+            onSelectionChanged: onSelectionChanged,
+            onPageChanged: onPageChanged
+        )
     }
 
     final class Coordinator: NSObject {
 
         var onTap: () -> Void
         var onSelectionChanged: (PDFSelection?, CGRect) -> Void
+        var onPageChanged: (Int, Int) -> Void
 
         private weak var pdfView: PDFView?
         private var observer: NSObjectProtocol?
+        private var pageObserver: NSObjectProtocol?
         private var lastClearToken = 0
         private var lastJump: PDFJump?
+        private var lastPageIndex = -1
 
-        init(onTap: @escaping () -> Void, onSelectionChanged: @escaping (PDFSelection?, CGRect) -> Void) {
+        init(
+            onTap: @escaping () -> Void,
+            onSelectionChanged: @escaping (PDFSelection?, CGRect) -> Void,
+            onPageChanged: @escaping (Int, Int) -> Void
+        ) {
             self.onTap = onTap
             self.onSelectionChanged = onSelectionChanged
+            self.onPageChanged = onPageChanged
         }
 
         deinit {
             if let observer {
                 NotificationCenter.default.removeObserver(observer)
+            }
+            if let pageObserver {
+                NotificationCenter.default.removeObserver(pageObserver)
             }
         }
 
@@ -91,6 +111,31 @@ struct PDFKitRepresentable: UIViewRepresentable {
             ) { [weak self] _ in
                 self?.selectionChanged()
             }
+            pageObserver = NotificationCenter.default.addObserver(
+                forName: .PDFViewPageChanged,
+                object: view,
+                queue: .main
+            ) { [weak self, weak view] _ in
+                guard let self, let view else { return }
+                self.reportCurrentPage(in: view)
+            }
+        }
+
+        /// 只在页码真的变了时才回调，避免滚动时反复写库。
+        func reportCurrentPage(in view: PDFView) {
+            guard let document = view.document else { return }
+            let total = document.pageCount
+            guard total > 0 else { return }
+            let index: Int
+            if let page = view.currentPage {
+                let found = document.index(for: page)
+                index = found == NSNotFound ? 0 : found
+            } else {
+                index = 0
+            }
+            guard index != lastPageIndex else { return }
+            lastPageIndex = index
+            onPageChanged(index, total)
         }
 
         @objc func handleTap() {

@@ -76,7 +76,7 @@ final class ReaderSettingsTests: XCTestCase {
 final class PendingAnnotationSyncTests: XCTestCase {
 
     func testRecordEditAccumulatesAndPrefixSummary() {
-        let record = PendingAnnotationSync(fileId: UUID())
+        let record = PendingAnnotationSync(relativePath: "报告/a.pdf")
         record.recordEdit(added: 2)
         record.recordEdit(updated: 1, deleted: 1)
 
@@ -86,13 +86,13 @@ final class PendingAnnotationSyncTests: XCTestCase {
     }
 
     func testExitDialogTitle() {
-        let record = PendingAnnotationSync(fileId: UUID())
+        let record = PendingAnnotationSync(relativePath: "报告/a.pdf")
         record.recordEdit(updated: 3)
         XCTAssertEqual(record.exitDialogTitle, "有 3 处批注修改尚未保存到文件")
     }
 
     func testMarkSavedClears() {
-        let record = PendingAnnotationSync(fileId: UUID())
+        let record = PendingAnnotationSync(relativePath: "报告/a.pdf")
         record.recordEdit(added: 1)
         record.markSaved()
         XCTAssertFalse(record.hasUnsavedChanges)
@@ -101,7 +101,7 @@ final class PendingAnnotationSyncTests: XCTestCase {
     }
 
     func testCrashOutcomeDiscardsAndReportsCount() {
-        let record = PendingAnnotationSync(fileId: UUID())
+        let record = PendingAnnotationSync(relativePath: "报告/a.pdf")
         record.recordEdit(deleted: 2)
         let outcome = PendingAnnotationRecovery.outcome(for: record)
         XCTAssertEqual(outcome, .discardedByCrash(count: 2))
@@ -110,7 +110,7 @@ final class PendingAnnotationSyncTests: XCTestCase {
     }
 
     func testNoOutcomeWhenClean() {
-        let record = PendingAnnotationSync(fileId: UUID())
+        let record = PendingAnnotationSync(relativePath: "报告/a.pdf")
         XCTAssertEqual(PendingAnnotationRecovery.outcome(for: record), .none)
         let none = PendingAnnotationRecovery.outcome(for: nil)
         XCTAssertEqual(none, .none)

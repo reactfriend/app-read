@@ -8,7 +8,10 @@ import SwiftData
 @Model
 public final class PendingAnnotationSync {
 
-    @Attribute(.unique) public var fileId: UUID
+    /// 相对文件库根（Documents）的路径，如 `报告/年报.pdf`。
+    ///
+    /// 用路径而不是 UUID：文件被重命名 / 移动后，路径是唯一能和回收站、最近阅读对上账的键。
+    @Attribute(.unique) public var relativePath: String
     public var hasUnsavedChanges: Bool
     public var pendingCount: Int
     public var addedCount: Int
@@ -17,7 +20,7 @@ public final class PendingAnnotationSync {
     public var lastEditedAt: Date
 
     public init(
-        fileId: UUID,
+        relativePath: String,
         hasUnsavedChanges: Bool = false,
         pendingCount: Int = 0,
         addedCount: Int = 0,
@@ -25,7 +28,7 @@ public final class PendingAnnotationSync {
         deletedCount: Int = 0,
         lastEditedAt: Date = Date()
     ) {
-        self.fileId = fileId
+        self.relativePath = relativePath
         self.hasUnsavedChanges = hasUnsavedChanges
         self.pendingCount = pendingCount
         self.addedCount = addedCount

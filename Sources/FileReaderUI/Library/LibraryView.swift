@@ -1,4 +1,5 @@
 import SwiftUI
+import SwiftData
 import UniformTypeIdentifiers
 import FileReaderCore
 
@@ -15,7 +16,12 @@ public struct LibraryView: View {
 }
 
 /// 单层目录：根目录与任意子文件夹共用（文档 §3 / §5）。
+///
+/// 版式：文件夹走 2 列网格（§5），文件仍为列表——
+/// 文件夹要看「有哪些」，文件要看「名字 + 时间 + 大小」，两种信息密度不该用同一种排布。
 struct DirectoryView: View {
+
+    @Environment(\.modelContext) private var modelContext
 
     @State private var store: LibraryStore
 
@@ -36,53 +42,15 @@ struct DirectoryView: View {
     }
 
     var body: some View {
-        List {
-            if !store.folders.isEmpty {
-                Section("文件夹") {
-                    ForEach(store.folders) { folder in
-                        NavigationLink {
-                            DirectoryView(directoryURL: folder.url)
-                        } label: {
-                            FolderRow(item: folder)
-                        }
-                        .contextMenu { folderMenu(folder) }
-                        .swipeActions(edge: .trailing) {
-                            Button("删除", role: .destructive) {
-                                pendingDelete = folder
-                            }
-                        }
-                    }
-                }
-            }
-
-            Section("文件") {
-                if store.files.isEmpty {
-                    ContentUnavailableView(
-                        "还没有文件",
-                        systemImage: "doc",
-                        description: Text("点右上角「＋」导入 PDF、Office 文档或电子书")
-                    )
-                    .padding(.vertical, 24)
-                } else {
-                    ForEach(store.files) { file in
-                        Button {
-                            openFile = file
-                        } label: {
-                            FileRow(item: file)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityHint("打开阅读")
-                        .contextMenu { fileMenu(file) }
-                        .swipeActions(edge: .trailing) {
-                            Button("删除", role: .destructive) {
-                                pendingDelete = file
-                            }
-                        }
-                    }
-                }
+        Group {
+            if store.hasLoadedOnce {
+                content
+            } else {
+                ProgressView()
+                    .controlSize(.large)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .listStyle(.insetGrouped)
         .navigationTitle(store.title)
         .navigationBarTitleDisplayMode(store.isRootDirectory ? .large : .inline)
         .toolbar {
@@ -175,10 +143,54 @@ struct DirectoryView: View {
             ShareSheet(url: payload.url)
         }
         .task { store.reload() }
-        .refreshable { store.reload() }
         .fullScreenCover(item: $openFile) { file in
             ReaderView(fileURL: file.url)
         }
+    }
+
+    // MARK: - 列表
+
+    private var content: some View {
+        List {
+            if !store.folders.isEmpty {
+                Section("文件夹") {
+                    FolderGrid(
+                        folders: store.folders,
+                        menu: { AnyView(folderMenu($0)) }
+                    )
+                    .padding(.vertical, 4)
+                }
+            }
+
+            Section("文件") {
+                if store.files.isEmpty {
+                    ContentUnavailableView(
+                        "还没有文件",
+                        systemImage: "doc",
+                        description: Text("点右上角「＋」导入 PDF、Office 文档或电子书")
+                    )
+                    .padding(.vertical, 24)
+                } else {
+                    ForEach(store.files) { file in
+                        Button {
+                            openFile = file
+                        } label: {
+                            FileRow(item: file)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityHint("打开阅读")
+                        .contextMenu { fileMenu(file) }
+                        .swipeActions(edge: .trailing) {
+                            Button("删除", role: .destructive) {
+                                pendingDelete = file
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+        .refreshable { store.reload() }
     }
 
     // MARK: - 菜单
@@ -210,12 +222,19 @@ struct DirectoryView: View {
 
     private func performDeletePending() {
         guard let item = pendingDelete else { return }
+        let relativePath = store.relativePath(of: item)
         pendingDelete = nil
         do {
             _ = try TrashStore(rootURL: store.rootURL).moveToTrash(
                 at: item.url,
                 isDirectory: item.isDirectory,
-                relativePath: store.relativePath(of: item)
+                relativePath: relativePath
+            )
+            // 文件系统是真相：删掉就同步清掉最近阅读与待同步标记（文档 §4.4）
+            PersistenceCascade.remove(
+                relativePath: relativePath,
+                isDirectory: item.isDirectory,
+                context: modelContext
             )
             store.reload()
         } catch let error as TrashError {
@@ -228,8 +247,18 @@ struct DirectoryView: View {
     // MARK: - 重命名
 
     private func performRename(_ item: LibraryStore.Item, to newName: String) {
+        let oldPath = store.relativePath(of: item)
         do {
-            try store.rename(item, to: newName)
+            let renamed = try store.rename(item, to: newName)
+            // 改名后旧路径的记录已经指不到文件，直接清掉；重新打开会补新记录
+            let newPath = PathRelation.relativePath(of: renamed, in: store.rootURL)
+            if oldPath != newPath {
+                PersistenceCascade.remove(
+                    relativePath: oldPath,
+                    isDirectory: item.isDirectory,
+                    context: modelContext
+                )
+            }
         } catch let error as FileOperationError {
             alertMessage = error.message
         } catch {
@@ -240,8 +269,17 @@ struct DirectoryView: View {
     // MARK: - 移动 / 复制
 
     private func performMove(_ item: LibraryStore.Item, into destination: URL) {
+        let oldPath = store.relativePath(of: item)
         do {
             let moved = try store.move(item, into: destination)
+            let newPath = PathRelation.relativePath(of: moved, in: store.rootURL)
+            if oldPath != newPath {
+                PersistenceCascade.remove(
+                    relativePath: oldPath,
+                    isDirectory: item.isDirectory,
+                    context: modelContext
+                )
+            }
             if moved.lastPathComponent != item.name {
                 alertMessage = "目标位置已有同名文件，已改名为「\(moved.lastPathComponent)」"
             }
@@ -261,5 +299,60 @@ struct DirectoryView: View {
         } catch {
             alertMessage = "复制失败：\(error.localizedDescription)"
         }
+    }
+}
+
+/// 文件夹网格（文档 §5）：2 列，图标 + 名称，长按出菜单。
+private struct FolderGrid: View {
+
+    let folders: [LibraryStore.Item]
+    let menu: (LibraryStore.Item) -> AnyView
+
+    private let columns = [
+        GridItem(.flexible(), spacing: 12),
+        GridItem(.flexible(), spacing: 12)
+    ]
+
+    var body: some View {
+        LazyVGrid(columns: columns, alignment: .leading, spacing: 12) {
+            ForEach(folders) { folder in
+                NavigationLink {
+                    DirectoryView(directoryURL: folder.url)
+                } label: {
+                    FolderGridCell(item: folder)
+                }
+                .buttonStyle(.plain)
+                .contextMenu { menu(folder) }
+                .accessibilityLabel("文件夹 \(folder.name)")
+                .accessibilityHint("打开文件夹")
+            }
+        }
+    }
+}
+
+private struct FolderGridCell: View {
+
+    let item: LibraryStore.Item
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Image(systemName: "folder.fill")
+                .font(.title2)
+                .foregroundStyle(.tint)
+
+            Text(item.name)
+                .font(Tokens.textStyle(.subheadline, weight: .medium))
+                .foregroundStyle(.primary)
+                .lineLimit(2)
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, minHeight: 92, alignment: .topLeading)
+        .background(
+            RoundedRectangle(cornerRadius: Tokens.cornerRadius, style: .continuous)
+                .fill(Color(.secondarySystemGroupedBackground))
+        )
+        .contentShape(RoundedRectangle(cornerRadius: Tokens.cornerRadius, style: .continuous))
     }
 }

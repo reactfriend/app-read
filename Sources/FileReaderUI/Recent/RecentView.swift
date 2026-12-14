@@ -1,69 +1,186 @@
 import SwiftUI
+import SwiftData
 import FileReaderCore
 
-/// 最近阅读：按修改时间倒序，最多 20 本（文档 §5）。
+/// 最近阅读（文档 §5）：真实打开记录 + 页码进度，最多 20 条。
+///
+/// 记录来自 SwiftData（`RecentFile`），不再按文件修改时间猜——
+/// 改名 / 移动过的文件不会假装「刚读过」，启动对账会把失效记录清掉。
 public struct RecentView: View {
 
-    @State private var store = LibraryStore()
-    @State private var openFile: LibraryStore.Item?
+    /// 快照行：列表只渲染值类型，避免删除后仍持有已失效的 `@Model` 实例。
+    private struct Row: Identifiable {
+        let id: String
+        let displayName: String
+        let lastOpenedAt: Date
+        let hasProgress: Bool
+        let progress: Double
+        let pageDescription: String
+        let progressDescription: String
+        let fileURL: URL
+    }
 
-    private let maxCount = 20
+    private struct OpenedFile: Identifiable {
+        let id: URL
+    }
+
+    @Environment(\.modelContext) private var modelContext
+
+    @State private var rows: [Row] = []
+    @State private var openedFile: OpenedFile?
+    @State private var pendingClear = false
 
     public init() {}
 
     public var body: some View {
         NavigationStack {
             List {
-                if recentFiles.isEmpty {
+                if rows.isEmpty {
                     ContentUnavailableView(
                         "暂无阅读记录",
                         systemImage: "clock",
-                        description: Text("打开文件库里的文档后，这里会按时间倒序排列")
+                        description: Text("打开文件库里的文档后，这里会按最近阅读时间排列")
                     )
                     .padding(.vertical, 24)
                 } else {
-                    ForEach(recentFiles) { file in
+                    ForEach(rows) { row in
                         Button {
-                            openFile = file
+                            openedFile = OpenedFile(id: row.fileURL)
                         } label: {
-                            HStack(spacing: 12) {
-                                Image(systemName: "book.closed")
-                                    .font(Tokens.textStyle(.body))
-                                    .foregroundStyle(.tint)
-                                    .frame(width: 28, alignment: .center)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(file.name)
-                                        .font(Tokens.textStyle(.body))
-                                        .lineLimit(1)
-                                    Text(file.modifiedAt, format: .relative(presentation: .named))
-                                        .font(Tokens.textStyle(.footnote))
-                                        .foregroundStyle(.secondary)
-                                }
-                                Spacer(minLength: 0)
-                            }
-                            .frame(minHeight: Tokens.minHitTarget)
-                            .contentShape(Rectangle())
-                            .accessibilityElement(children: .combine)
+                            recentRow(row)
                         }
                         .buttonStyle(.plain)
                         .accessibilityHint("打开阅读")
+                        .swipeActions(edge: .trailing) {
+                            Button("移出记录", role: .destructive) {
+                                removeRecent(path: row.id)
+                            }
+                        }
                     }
                 }
             }
             .listStyle(.insetGrouped)
             .navigationTitle("最近阅读")
-            .task { store.reload() }
-            .fullScreenCover(item: $openFile) { file in
-                ReaderView(fileURL: file.url)
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    Button("清空", role: .destructive) { pendingClear = true }
+                        .disabled(rows.isEmpty)
+                }
+            }
+            .confirmationDialog("清空最近阅读记录？", isPresented: $pendingClear, titleVisibility: .visible) {
+                Button("清空 \(rows.count) 条", role: .destructive) { clearAll() }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("只清记录，不动文件本身")
+            }
+            .task { reload() }
+            .refreshable { reload() }
+            .onChange(of: openedFile == nil) { _, closed in
+                if closed { reload() }
+            }
+            .fullScreenCover(item: $openedFile) { item in
+                ReaderView(fileURL: item.id)
             }
         }
     }
 
-    private var recentFiles: [LibraryStore.Item] {
-        Array(
-            store.files
-                .sorted { $0.modifiedAt > $1.modifiedAt }
-                .prefix(maxCount)
+    // MARK: - 行
+
+    @ViewBuilder
+    private func recentRow(_ row: Row) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: iconName(for: row.displayName))
+                .font(Tokens.textStyle(.body))
+                .foregroundStyle(.tint)
+                .frame(width: 28, alignment: .center)
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(row.displayName)
+                    .font(Tokens.textStyle(.body))
+                    .lineLimit(1)
+
+                Text(subtitle(for: row))
+                    .font(Tokens.textStyle(.footnote))
+                    .foregroundStyle(.secondary)
+
+                if row.hasProgress {
+                    ProgressView(value: row.progress)
+                        .tint(.accentColor)
+                        .frame(height: 2)
+                        .padding(.top, 2)
+                }
+            }
+
+            Spacer(minLength: 0)
+
+            Text(row.lastOpenedAt, format: .relative(presentation: .named))
+                .font(Tokens.textStyle(.caption))
+                .foregroundStyle(.tertiary)
+                .lineLimit(1)
+        }
+        .frame(minHeight: Tokens.minHitTarget)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
+
+    private func subtitle(for row: Row) -> String {
+        if row.hasProgress {
+            return "\(row.pageDescription) · \(row.progressDescription)"
+        }
+        return "上次打开 \(row.lastOpenedAt.formatted(date: .abbreviated, time: .shortened))"
+    }
+
+    private func iconName(for name: String) -> String {
+        switch FileRoute.resolve(for: URL(fileURLWithPath: name)) {
+        case .pdf: return "doc.richtext"
+        case .archive: return "doc.zipper"
+        case .book: return "book.closed"
+        case .quickLook: return "doc.text"
+        }
+    }
+
+    // MARK: - 数据
+
+    private func reload() {
+        var descriptor = FetchDescriptor<RecentFile>(
+            sortBy: [SortDescriptor(\RecentFile.lastOpenedAt, order: .reverse)]
         )
+        descriptor.fetchLimit = 20
+        let stored = (try? modelContext.fetch(descriptor)) ?? []
+        let documents = documentsURL
+        rows = stored.map { row in
+            Row(
+                id: row.relativePath,
+                displayName: row.displayName,
+                lastOpenedAt: row.lastOpenedAt,
+                hasProgress: row.hasProgress,
+                progress: row.progress,
+                pageDescription: row.pageDescription,
+                progressDescription: row.progressDescription,
+                fileURL: documents.appendingPathComponent(row.relativePath)
+            )
+        }
+    }
+
+    private func removeRecent(path: String) {
+        let descriptor = FetchDescriptor<RecentFile>(predicate: #Predicate { $0.relativePath == path })
+        for row in (try? modelContext.fetch(descriptor)) ?? [] {
+            modelContext.delete(row)
+        }
+        try? modelContext.save()
+        reload()
+    }
+
+    private func clearAll() {
+        for row in (try? modelContext.fetch(FetchDescriptor<RecentFile>())) ?? [] {
+            modelContext.delete(row)
+        }
+        try? modelContext.save()
+        reload()
+    }
+
+    private var documentsURL: URL {
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSTemporaryDirectory())
     }
 }

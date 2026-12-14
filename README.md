@@ -17,16 +17,17 @@ app-read/
 │   │   ├── Format/          # FileRoute：按扩展名决定进哪个阅读器
 │   │   ├── Files/           # 重命名 / 移动 / 复制、路径关系、文件夹树、信息面板数据源
 │   │   ├── Models/          # PendingAnnotationSync（SwiftData）
+│   │   ├── Persistence/     # SwiftData Schema、RecentFile、级联删除与启动对账
 │   │   ├── PDF/             # PDFKit 批注控制器、三档映射、平台类型
 │   │   ├── Office/          # DOCX 单 run 文本替换（ZIP 层未接）
 │   │   └── Settings/        # 显示设置与文件级覆盖
 │   └── FileReaderUI/        # SwiftUI 视图
 │       ├── Design/          # Tokens：主题色、圆角、行高
-│       ├── State/           # LibraryStore、SettingsStore
+│       ├── State/           # LibraryStore、SettingsStore、ReaderSessionStore
 │       ├── Router/          # ReaderView 容器、QuickLook 预览
-│       ├── Reader/          # PDF 阅读器、划选工具条、批注列表、设置面板
+│       ├── Reader/          # PDF 阅读器、划选工具条、批注列表、设置面板、亮度控制
 │       └── Root/ Library/ Recent/ Settings/
-│                            # Library/ 含下钻、长按菜单、重命名面板、移动选择器、信息与分享
+│                            # Library/ 含文件夹网格、下钻、长按菜单、重命名面板、移动选择器、信息与分享
 ├── Tests/FileReaderCoreTests/
 └── App/FileReaderApp.swift  # @main 入口，由 Xcode target 引用（不在 Package.swift 中）
 ```
@@ -45,19 +46,25 @@ app-read/
 | 文件命名规则与重名递增、`副本`策略 | 撤销栈（10 条）与撤销入口 |
 | 文件长按菜单：打开 / 重命名 / 移动 / 复制 / 导出 / 信息 / 删除 | 多选（「选择」入口）、批量复制 / 批量分享 / 批量重命名、拖拽移动、排序升降序 |
 | 文件夹下钻（任意层级递归同一视图）+ 文件夹菜单：重命名 / 移动 / 信息 / 删除（文档口径不含复制） | 文件夹层级的面包屑、拖拽进文件夹 |
+| 文件夹区 2 列网格（图标 + 名称），文件区保留列表；网格卡片同样支持长按菜单 | 网格尺寸的自适应列数（当前固定 2 列） |
 | 重命名：校验就地报错、同名冲突阻止、改后缀「提示但不阻止」 | —— |
 | 移动：目标选择器排除自身与子孙；冲突自动改名并提示 | 移动后「撤销」 |
 | 信息面板：名称 / 类型 / 大小 / 位置 / 项目数 / 时间，全部实时读 `FileManager`，不落持久化 | —— |
 | 删除 = 移入 `.trash` + 清单元数据（保留 30 天，启动惰性清理，`.trash` 已排除 iCloud 备份） | SwiftData 存储（当前为旁挂 `manifest.json`，接口不变） |
-| 回收站：恢复（回原位 / 父级缺失回根目录 / 同名递归递增改名）、彻底删除、清空（均二次确认）；清单损坏时备份不误删、清单外的孤儿文件自动清理 | 恢复时的「另存新位置」；彻底删除后对书签、最近阅读的级联清理 |
+| 回收站：恢复（回原位 / 父级缺失回根目录 / 同名递归递增改名）、彻底删除、清空（均二次确认）；清单损坏时备份不误删、清单外的孤儿文件自动清理 | 恢复时的「另存新位置」 |
+| 级联清理：删除 / 改名 / 移动 / 彻底删除时同步清掉对应的最近阅读与待同步记录 | 恢复文件后回填历史阅读记录（按设计不回填） |
 | 单文件 500MB、单批 200 项校验 | 全局搜索、ZIP 解压与包内浏览 |
 | PDF 逐行高亮 / 下划线 / 删除线（UL→UR→LL→LR），划选即浮出工具条（高亮四色 / 下划线 / 删除线 / 评论） | 手势划选以外的入口（键盘选词、双击选词未单独适配） |
 | 文本旁注、手绘、签名注释的类型与控制器 | PencilKit 手绘板、签名面板（控制器已备，UI 未做） |
 | 批注列表：按页列出、点击跳转、单条删除、全部删除 | 批注按类型筛选、整组改色 |
 | 批注显隐（临时移除 + 加回，保存前强制恢复），工具栏 eye 按钮切换 | —— |
-| 写回：导出 → 重载校验批注数 → 原子替换；退出前「保存并退出 / 放弃 / 继续阅读」三选 | 写回失败有 alert 提示，但不提供自动重试按钮 |
+| 写回：导出 → 重载校验批注数 → 原子替换；退出前三选，标题带「有 N 处」、正文带「新增 / 修改 / 删除」明细 | 写回失败有 alert 提示，但不提供自动重试或「另存为副本」降级 |
+| 旁挂标记：改动即写 SwiftData，崩溃后再次打开只提示「已丢弃 N 处」 | 恢复未保存的批注内容（规格已否决，不承诺） |
+| 最近阅读：真实打开记录（`RecentFile` 表），显示页码与百分比进度，最多 20 条，可单条移出 / 清空 | 文本类格式的滚动位置百分比（当前只有 PDF 有页码） |
+| 启动顺序：回收站清理 → 旁挂记录对账 → 再放界面；文件库首帧不再闪「还没有文件」 | —— |
 | 三档翻页到 `PDFDisplayMode` 的映射与说明文案 | 自动分栏（auto 目前等同连续滚动） |
-| 显示设置：字号 / 主题 / 边距 / 翻页 / 亮度（无行距段距），面板标注「字号与页边距只影响文本类格式」 | 亮度只存值，未接 `UIScreen.brightness`；自动夜间 |
+| 显示设置：字号 / 主题 / 边距 / 翻页 / 亮度（无行距段距），面板标注「字号与页边距只影响文本类格式」 | 自动夜间、文件专属设置提示 |
+| 亮度接 `UIScreen.brightness`，进入阅读器生效、退出还原；阅读器面板内可调 | 只跟随系统亮度值，不与控制中心手动调节做冲突处理 |
 | 全局默认 + 文件级覆盖（JSON 存 UserDefaults） | 覆盖项清理入口（仅切全局时整体清空） |
 | QuickLook 单文件预览（Office / ZIP 包内只读查看） | ZIP 解压与包内浏览页、PPTX/XLSX 编辑、EPUB/MOBI |
 | DOCX 单 run 文本替换（XML 层） | ZIP 读写（`DocxArchiveIO` 未接）、DOCX 编辑 UI |
@@ -93,7 +100,9 @@ app-read/
 | 项目 | 状态 |
 | --- | --- |
 | 编译（`swift build` / Xcode） | 未执行 —— 本机无 Swift 工具链 |
-| 单元测试 | 未执行 —— 7 个测试文件已写，共 78 个用例（`FileRouteTests` 7、`TrashStoreTests` 15、`FileOperatorTests` 15） |
+| 单元测试 | 未执行 —— 8 个测试文件已写，共 87 个用例（`FileRouteTests` 7、`TrashStoreTests` 15、`FileOperatorTests` 15、`PersistenceTests` 9） |
+| SwiftData 容器与级联（`PersistenceSchema` / `PersistenceCascade`） | 未执行 —— 需 macOS 跑 `PersistenceTests`；代码按 iOS 17 / macOS 14 的 SwiftData API 写 |
+| 文件夹网格、最近阅读进度、亮度还原 | 未执行 —— 需模拟器/真机走查 |
 | 真机 V1–V9（quadPoints 三端对齐、写回保真、ink/stamp 兼容性等） | 未执行 —— 需 macOS + 真机 |
 | 划选工具条（`PDFViewSelectionChanged` 通知、坐标换算、与划词手势的冲突） | 未执行 —— 需真机；代码里已按「有选区不 toggle 工具条」规避 |
 | QuickLook 打开 DOCX / XLSX / PPTX / ZIP | 未执行 —— 需真机确认不崩、正文可读 |

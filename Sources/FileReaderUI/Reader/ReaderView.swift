@@ -1,4 +1,5 @@
 import SwiftUI
+import SwiftData
 import FileReaderCore
 
 /// 阅读器容器（文档 §3 三级页）：先判格式，再交给对应阅读器。
@@ -9,11 +10,22 @@ public struct ReaderView: View {
 
     public let fileURL: URL
 
+    @Environment(\.modelContext) private var modelContext
+
     public init(fileURL: URL) {
         self.fileURL = fileURL
     }
 
     public var body: some View {
+        routed
+            // 所有格式都在这里落一条「最近阅读」；PDF 读取页数后会再补进度。
+            .task {
+                ReaderSessionStore(context: modelContext).markOpened(fileURL: fileURL)
+            }
+    }
+
+    @ViewBuilder
+    private var routed: some View {
         switch FileRoute.resolve(for: fileURL) {
         case .pdf:
             PDFReaderView(fileURL: fileURL)

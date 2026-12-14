@@ -1,4 +1,5 @@
 import SwiftUI
+import SwiftData
 import FileReaderCore
 
 /// 设置：全局默认显示参数 + 回收站入口 + 关于（文档 §10）。
@@ -149,6 +150,7 @@ public struct SettingsView: View {
 struct RecycleBinView: View {
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.modelContext) private var modelContext
 
     @State private var entries: [TrashEntry] = []
     @State private var pendingPurge: TrashEntry?
@@ -289,6 +291,12 @@ struct RecycleBinView: View {
         pendingPurge = nil
         do {
             try store.purge(entry)
+            // 彻底删除 = 文件真的没了，连带清掉它的最近阅读与待同步记录
+            PersistenceCascade.remove(
+                relativePath: entry.originalRelativePath,
+                isDirectory: entry.isDirectory,
+                context: modelContext
+            )
             reload()
         } catch let error as TrashError {
             message = error.message
@@ -298,8 +306,16 @@ struct RecycleBinView: View {
     }
 
     private func emptyTrash() {
+        let paths = entries.map { (relativePath: $0.originalRelativePath, isDirectory: $0.isDirectory) }
         do {
             let count = try store.empty()
+            for item in paths {
+                PersistenceCascade.remove(
+                    relativePath: item.relativePath,
+                    isDirectory: item.isDirectory,
+                    context: modelContext
+                )
+            }
             message = "已清空 \(count) 项"
             reload()
         } catch let error as TrashError {

@@ -23,6 +23,9 @@ public final class LibraryStore {
 
     public private(set) var items: [Item] = []
     public private(set) var errorMessage: String?
+    /// 至少完成过一次读取。视图用它区分「还没读」和「确实为空」，
+    /// 否则冷启动第一帧会闪一下「还没有文件」（文档 §4.4）。
+    public private(set) var hasLoadedOnce = false
 
     /// 文件库根目录。
     public let rootURL: URL
@@ -63,6 +66,7 @@ public final class LibraryStore {
     // MARK: - 加载
 
     public func reload() {
+        defer { hasLoadedOnce = true }
         do {
             try ensureDirectoryExists()
             let keys: [URLResourceKey] = [.isDirectoryKey, .contentModificationDateKey, .fileSizeKey]
