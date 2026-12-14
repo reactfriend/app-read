@@ -29,14 +29,31 @@ app-read/
 │       └── Root/ Library/ Recent/ Settings/
 │                            # Library/ 含文件夹网格、下钻、长按菜单、重命名面板、移动选择器、信息与分享
 ├── Tests/FileReaderCoreTests/
-└── App/FileReaderApp.swift  # @main 入口，由 Xcode target 引用（不在 Package.swift 中）
+└── App/
+    ├── FileReaderApp.swift   # @main 入口，由 Xcode target 引用（不在 Package.swift 中）
+    └── PrivacyInfo.xcprivacy # 隐私清单，必须加入 App target 的 Copy Bundle Resources
 ```
 
 ## 运行方式
 
 1. macOS + Xcode 26（Swift 6.2）。先 `swift test` 跑 `FileReaderCoreTests`。
 2. 新建 iOS App target（最低 iOS 17），把 `App/` 加入 target，链接 `FileReaderUI`。
-3. 真机验证按规格 §13.4 V1–V9 逐条执行。
+3. **确认 `App/PrivacyInfo.xcprivacy` 在该 target 的 Copy Bundle Resources 里**——漏了就是 ITMS-91053。
+4. 真机验证按规格 §13.4 V1–V9 逐条执行。
+
+## 隐私清单
+
+`App/PrivacyInfo.xcprivacy` 按规格 §11 从第一天维护，声明三类 Required Reason API：
+
+| API 类别 | 原因码 | 代码里的触发点 |
+| --- | --- | --- |
+| `FileTimestamp` | `C617.1`、`3B52.1` | 文件列表与信息面板读修改/创建时间（`LibraryStore.reload`、`FileItemInfoLoader`）、回收站清理 |
+| `DiskSpace` | `E174.1` | 导入前空间预检（`LibraryStore.spaceViolation` → `ImportLimits.validateAvailableSpace`） |
+| `UserDefaults` | `CA92.1` | 阅读设置的全局默认与文件级覆盖（`SettingsStore` 直连 `UserDefaults`，不是 `@AppStorage`，但命中的是同一个 API） |
+
+`NSPrivacyTracking = false`、`NSPrivacyTrackingDomains` 与 `NSPrivacyCollectedDataTypes` 均为空——本产品不联网、不上传、不收集。
+
+维护纪律（规格 §11.2）：**新增文件操作、UserDefaults 读写或空间检查时，同一提交内更新本清单**，不要事后补；引入第三方 SDK 时查它是否自带 `PrivacyInfo.xcprivacy`（缺失会触发 ITMS-91061）。
 
 ## 实现范围
 
@@ -53,7 +70,7 @@ app-read/
 | 删除 = 移入 `.trash` + 清单元数据（保留 30 天，启动惰性清理，`.trash` 已排除 iCloud 备份） | SwiftData 存储（当前为旁挂 `manifest.json`，接口不变） |
 | 回收站：恢复（回原位 / 父级缺失回根目录 / 同名递归递增改名）、彻底删除、清空（均二次确认）；清单损坏时备份不误删、清单外的孤儿文件自动清理 | 恢复时的「另存新位置」 |
 | 级联清理：删除 / 改名 / 移动 / 彻底删除时同步清掉对应的最近阅读与待同步记录 | 恢复文件后回填历史阅读记录（按设计不回填） |
-| 单文件 500MB、单批 200 项校验 | 全局搜索、ZIP 解压与包内浏览 |
+| 单文件 500MB、单批 200 项校验；导入前按 `volumeAvailableCapacityForImportantUsage` 做空间预检，容量读不到时不拦截 | 全局搜索、ZIP 解压与包内浏览 |
 | PDF 逐行高亮 / 下划线 / 删除线（UL→UR→LL→LR），划选即浮出工具条（高亮四色 / 下划线 / 删除线 / 评论） | 手势划选以外的入口（键盘选词、双击选词未单独适配） |
 | 文本旁注、手绘、签名注释的类型与控制器 | PencilKit 手绘板、签名面板（控制器已备，UI 未做） |
 | 批注列表：按页列出、点击跳转、单条删除、全部删除 | 批注按类型筛选、整组改色 |
@@ -100,7 +117,7 @@ app-read/
 | 项目 | 状态 |
 | --- | --- |
 | 编译（`swift build` / Xcode） | 未执行 —— 本机无 Swift 工具链 |
-| 单元测试 | 未执行 —— 8 个测试文件已写，共 87 个用例（`FileRouteTests` 7、`TrashStoreTests` 15、`FileOperatorTests` 15、`PersistenceTests` 9） |
+| 单元测试 | 未执行 —— 8 个测试文件已写，共 90 个用例（`FileRouteTests` 7、`TrashStoreTests` 15、`FileOperatorTests` 15、`PersistenceTests` 9、`CoreLogicTests` 18） |
 | SwiftData 容器与级联（`PersistenceSchema` / `PersistenceCascade`） | 未执行 —— 需 macOS 跑 `PersistenceTests`；代码按 iOS 17 / macOS 14 的 SwiftData API 写 |
 | 文件夹网格、最近阅读进度、亮度还原 | 未执行 —— 需模拟器/真机走查 |
 | 真机 V1–V9（quadPoints 三端对齐、写回保真、ink/stamp 兼容性等） | 未执行 —— 需 macOS + 真机 |
@@ -108,5 +125,6 @@ app-read/
 | QuickLook 打开 DOCX / XLSX / PPTX / ZIP | 未执行 —— 需真机确认不崩、正文可读 |
 | 深浅色外观、Dynamic Type 放大、VoiceOver、44pt 命中区 | 未执行 —— 需模拟器逐项走查 |
 | 静态自检（括号配平、禁用 API、裸 RGB 扫描、目录与 target 对应） | 已执行，结果见交付说明 |
+| 隐私清单结构（XML 可解析、三类 API 与原因码齐全、顶层键为布尔/空数组） | 已执行 —— XML 解析通过；`plutil` 与 App Store 上传校验需 macOS/Xcode |
 
 未能在本机验证的结论一律记为 `identified`，不得写成「已通过」。

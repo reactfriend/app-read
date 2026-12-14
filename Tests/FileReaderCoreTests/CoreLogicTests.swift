@@ -27,6 +27,27 @@ final class ImportLimitsTests: XCTestCase {
         XCTAssertFalse(ImportLimits.isExpired(deletedAt: now.addingTimeInterval(-29 * 86_400), now: now))
         XCTAssertTrue(ImportLimits.isExpired(deletedAt: now.addingTimeInterval(-31 * 86_400), now: now))
     }
+
+    func testAvailableSpaceBoundary() {
+        // 刚好够用不算越界
+        XCTAssertNil(ImportLimits.validateAvailableSpace(required: 100, available: 100))
+        // 差一个字节就拒
+        XCTAssertNotNil(ImportLimits.validateAvailableSpace(required: 101, available: 100))
+    }
+
+    func testAvailableSpaceSkipsWhenCapacityUnknown() {
+        XCTAssertNil(ImportLimits.validateAvailableSpace(required: 10, available: 0))
+        XCTAssertNil(ImportLimits.validateAvailableSpace(required: 0, available: 10))
+    }
+
+    func testInsufficientSpaceMessageContainsBothSizes() {
+        let violation = ImportLimits.validateAvailableSpace(
+            required: 20 * 1024 * 1024,
+            available: 5 * 1024 * 1024
+        )
+        XCTAssertTrue(violation?.message.contains("20.0 MB") ?? false)
+        XCTAssertTrue(violation?.message.contains("5.0 MB") ?? false)
+    }
 }
 
 final class ReaderSettingsTests: XCTestCase {

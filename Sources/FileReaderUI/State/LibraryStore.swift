@@ -112,6 +112,12 @@ public final class LibraryStore {
             return []
         }
 
+        // 写入前先看空间：宁可一次拒掉，也不要在拷到一半时失败留下半截文件
+        if let violation = spaceViolation(for: urls) {
+            errorMessage = violation.message
+            return []
+        }
+
         var imported: [Item] = []
         let existing = items.map(\.name)
 
@@ -186,6 +192,21 @@ public final class LibraryStore {
     }
 
     // MARK: - 内部
+
+    /// 磁盘空间预检：读 `volumeAvailableCapacityForImportantUsage`（文档 §11.1 DiskSpace 的触发点）。
+    /// 读不到容量时返回 nil，不做拦截——不能因为拿不到数字就禁止导入。
+    private func spaceViolation(for urls: [URL]) -> ImportLimitViolation? {
+        var required: Int64 = 0
+        for url in urls {
+            let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize).flatMap { Int64($0) } ?? 0
+            required += size
+        }
+        let values = try? directoryURL.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+        guard let available = values?.volumeAvailableCapacityForImportantUsage, available > 0 else {
+            return nil
+        }
+        return ImportLimits.validateAvailableSpace(required: required, available: available)
+    }
 
     private func ensureDirectoryExists() throws {
         var isDirectory: ObjCBool = false

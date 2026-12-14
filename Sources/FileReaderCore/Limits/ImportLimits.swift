@@ -31,11 +31,21 @@ public enum ImportLimits {
         ) else { return false }
         return now >= deadline
     }
+
+    /// 导入前空间预检（文档 §11.1 的 DiskSpace 声明就靠它兑现）。
+    /// - Parameters:
+    ///   - required: 本次要写入的总字节数
+    ///   - available: `volumeAvailableCapacityForImportantUsage`；读不到时传 0 表示跳过
+    public static func validateAvailableSpace(required: Int64, available: Int64) -> ImportLimitViolation? {
+        guard required > 0, available > 0, required > available else { return nil }
+        return .insufficientSpace(required: required, available: available)
+    }
 }
 
 public enum ImportLimitViolation: Error, Equatable, Sendable {
     case fileTooLarge(bytes: Int64, limit: Int64)
     case batchTooLarge(count: Int, limit: Int)
+    case insufficientSpace(required: Int64, available: Int64)
 
     public var message: String {
         switch self {
@@ -45,6 +55,10 @@ public enum ImportLimitViolation: Error, Equatable, Sendable {
             return String(format: "文件 %.1f MB，超过单文件 %d MB 上限", mb, limitMB)
         case .batchTooLarge(let count, let limit):
             return "本次 \(count) 项，超过单次 \(limit) 项上限"
+        case .insufficientSpace(let required, let available):
+            let needMB = Double(required) / 1024 / 1024
+            let freeMB = Double(available) / 1024 / 1024
+            return String(format: "本次需要 %.1f MB，可用空间只剩 %.1f MB", needMB, freeMB)
         }
     }
 }
