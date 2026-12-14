@@ -1,0 +1,64 @@
+# 阅读 App · iOS 原生工程（SwiftPM）
+
+项目目录：`C:\work-user\work\app-read`。依据 `docs/当前需求规格.md` **v3.1.1** 重建。
+当前开发机为 Windows，`swift` / `xcodebuild` 均不存在，
+因此本工程状态是 **source-only**：代码已按规格写成可编译形态，但**未编译、未运行、未在真机验证**。
+
+## 目录
+
+```
+app-read/
+├── Package.swift            # FileReaderKit：Core / UI / CoreTests 三个 target
+├── docs/当前需求规格.md      # 需求规格 v3.1.1（唯一权威口径）
+├── Sources/
+│   ├── FileReaderCore/      # 纯逻辑，不 import SwiftUI
+│   │   ├── Naming/          # 名称校验、冲突落位
+│   │   ├── Limits/          # 500MB / 200 项 / 回收站 30 天
+│   │   ├── Models/          # PendingAnnotationSync（SwiftData）
+│   │   ├── PDF/             # PDFKit 批注控制器、三档映射、平台类型
+│   │   ├── Office/          # DOCX 单 run 文本替换（ZIP 层未接）
+│   │   └── Settings/        # 显示设置与文件级覆盖
+│   └── FileReaderUI/        # SwiftUI 视图
+│       ├── Design/          # Tokens：主题色、圆角、行高
+│       ├── State/           # LibraryStore、SettingsStore
+│       ├── Root/ Library/ Recent/ Settings/ Reader/
+├── Tests/FileReaderCoreTests/
+└── App/FileReaderApp.swift  # @main 入口，由 Xcode target 引用（不在 Package.swift 中）
+```
+
+## 运行方式
+
+1. macOS + Xcode 26（Swift 6.2）。先 `swift test` 跑 `FileReaderCoreTests`。
+2. 新建 iOS App target（最低 iOS 17），把 `App/` 加入 target，链接 `FileReaderUI`。
+3. 真机验证按规格 §13.4 V1–V9 逐条执行。
+
+## 实现范围
+
+| 已实现（源码级） | 未实现 / 占位 |
+| --- | --- |
+| 文件命名规则与重名递增、`副本`策略 | 重命名、移动、删除到回收站（回收站页只读列表） |
+| 单文件 500MB、单批 200 项校验 | 文件夹下钻浏览（列表只显示根目录） |
+| PDF 逐行高亮 / 下划线 / 删除线（UL→UR→LL→LR） | 手势划选后弹出工具条（目前只能经 `PDFAnnotationController` 调用） |
+| 文本旁注、手绘、签名注释 | PencilKit 接入、批注列表与整组改色 UI |
+| 批注显隐（临时移除 + 加回，保存前强制恢复） | 隐藏期间新建批注的 UI 入口 |
+| 写回：导出 → 重载校验批注数 → 原子替换 | 写回失败的重试界面（当前静默保留未保存态） |
+| 三档翻页到 `PDFDisplayMode` 的映射与说明文案 | 自动分栏（auto 目前等同连续滚动） |
+| 显示设置：字号 / 主题 / 边距 / 翻页 / 亮度（无行距段距） | 亮度只存值，未接 `UIScreen.brightness` |
+| 全局默认 + 文件级覆盖（JSON 存 UserDefaults） | 覆盖项清理入口（仅切全局时整体清空） |
+| DOCX 单 run 文本替换（XML 层） | ZIP 读写、PPTX/XLSX 预览、EPUB/MOBI |
+
+## 依赖状态
+
+- `dependencies` 为空。ZIPFoundation、SwiftSheets 均未接入：文档要求三项证据（源码仓、许可证、API 用例）齐备后再登记。
+- `DocxLiteralEditor` 通过 `DocxArchiveIO` 协议留出口，未接 ZIP 时注入 `UnavailableDocxArchiveIO`，调用即抛 `archiveBackendUnavailable`。
+
+## 验证边界
+
+| 项目 | 状态 |
+| --- | --- |
+| 编译（`swift build` / Xcode） | 未执行 —— 本机无 Swift 工具链 |
+| 单元测试 | 未执行 —— 4 个测试文件已写，共 41 个用例 |
+| 真机 V1–V9（quadPoints 三端对齐、写回保真、ink/stamp 兼容性等） | 未执行 —— 需 macOS + 真机 |
+| 静态自检（括号配平、禁用 API、目录与 target 对应） | 见本次交付说明 |
+
+未能在本机验证的结论一律记为 `identified`，不得写成「已通过」。
