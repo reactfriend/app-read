@@ -67,7 +67,7 @@ public final class PDFAnnotationController {
                 // ISO 32000 QuadPoints 顺序：左上、右上、左下、右下（默认用户空间，y 轴向上）
                 annotation.quadrilateralPoints = Self.quadPoints(for: bounds)
 
-                page.addAnnotation(annotation)
+                attach(annotation, to: page)
                 created.append(annotation)
             }
         }
@@ -100,7 +100,7 @@ public final class PDFAnnotationController {
         annotation.color = color
         annotation.iconType = .comment
         annotation.userName = groupId.uuidString
-        page.addAnnotation(annotation)
+        attach(annotation, to: page)
         hasUnsavedChanges = true
         return annotation
     }
@@ -133,7 +133,7 @@ public final class PDFAnnotationController {
 
         let annotation = InkPDFAnnotation(bounds: bounds, strokes: strokes, strokeColor: color)
         annotation.userName = groupId.uuidString
-        page.addAnnotation(annotation)
+        attach(annotation, to: page)
         hasUnsavedChanges = true
         return annotation
     }
@@ -150,7 +150,7 @@ public final class PDFAnnotationController {
     ) -> PDFAnnotation {
         let annotation = SignaturePDFAnnotation(bounds: bounds, image: image)
         annotation.userName = groupId.uuidString
-        page.addAnnotation(annotation)
+        attach(annotation, to: page)
         hasUnsavedChanges = true
         return annotation
     }
@@ -196,6 +196,27 @@ public final class PDFAnnotationController {
         return removed
     }
 
+    /// 批量删除（批注列表的「全部删除」用）。按对象标识匹配，不受类型判断影响。
+    @discardableResult
+    public func remove(_ annotations: [PDFAnnotation]) -> Int {
+        let targets = Set(annotations.map(ObjectIdentifier.init))
+        guard !targets.isEmpty else { return 0 }
+
+        var removed = 0
+        for index in 0..<document.pageCount {
+            guard let page = document.page(at: index) else { continue }
+            for annotation in page.annotations where targets.contains(ObjectIdentifier(annotation)) {
+                page.removeAnnotation(annotation)
+                removed += 1
+            }
+        }
+        hiddenAnnotations = hiddenAnnotations.mapValues { list in
+            list.filter { !targets.contains(ObjectIdentifier($0)) }
+        }
+        if removed > 0 { hasUnsavedChanges = true }
+        return removed
+    }
+
     /// 列出某组的所有标注（用于整组改色、整组高亮态展示）。
     public func annotations(inGroup groupId: UUID) -> [PDFAnnotation] {
         let key = groupId.uuidString
@@ -229,6 +250,11 @@ public final class PDFAnnotationController {
 
     /// 隐藏期间新建的标注：直接进暂存，不要加到 page 上，否则显示时会重复加回。
     public func stageWhileHidden(_ annotation: PDFAnnotation, on page: PDFPage) {
+        attach(annotation, to: page)
+    }
+
+    /// 所有 `add*` 方法的唯一挂载入口：可见时挂到页上，隐藏时进暂存。
+    private func attach(_ annotation: PDFAnnotation, to page: PDFPage) {
         guard !isAnnotationDisplayEnabled else {
             page.addAnnotation(annotation)
             return

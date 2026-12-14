@@ -14,6 +14,7 @@ app-read/
 │   ├── FileReaderCore/      # 纯逻辑，不 import SwiftUI
 │   │   ├── Naming/          # 名称校验、冲突落位
 │   │   ├── Limits/          # 500MB / 200 项 / 回收站 30 天
+│   │   ├── Format/          # FileRoute：按扩展名决定进哪个阅读器
 │   │   ├── Models/          # PendingAnnotationSync（SwiftData）
 │   │   ├── PDF/             # PDFKit 批注控制器、三档映射、平台类型
 │   │   ├── Office/          # DOCX 单 run 文本替换（ZIP 层未接）
@@ -21,7 +22,9 @@ app-read/
 │   └── FileReaderUI/        # SwiftUI 视图
 │       ├── Design/          # Tokens：主题色、圆角、行高
 │       ├── State/           # LibraryStore、SettingsStore
-│       ├── Root/ Library/ Recent/ Settings/ Reader/
+│       ├── Router/          # ReaderView 容器、QuickLook 预览
+│       ├── Reader/          # PDF 阅读器、划选工具条、批注列表、设置面板
+│       └── Root/ Library/ Recent/ Settings/
 ├── Tests/FileReaderCoreTests/
 └── App/FileReaderApp.swift  # @main 入口，由 Xcode target 引用（不在 Package.swift 中）
 ```
@@ -36,16 +39,19 @@ app-read/
 
 | 已实现（源码级） | 未实现 / 占位 |
 | --- | --- |
+| 文件打开路由：PDF 进 PDF 阅读器、Office / TXT / 未知格式进 QuickLook、EPUB 类给明确提示 | TXT / EPUB 的 TextKit 2 阅读器（P1，当前 TXT 走 QuickLook） |
 | 文件命名规则与重名递增、`副本`策略 | 重命名、移动、删除到回收站（回收站页只读列表） |
 | 单文件 500MB、单批 200 项校验 | 文件夹下钻浏览（列表只显示根目录） |
-| PDF 逐行高亮 / 下划线 / 删除线（UL→UR→LL→LR） | 手势划选后弹出工具条（目前只能经 `PDFAnnotationController` 调用） |
-| 文本旁注、手绘、签名注释 | PencilKit 接入、批注列表与整组改色 UI |
-| 批注显隐（临时移除 + 加回，保存前强制恢复） | 隐藏期间新建批注的 UI 入口 |
-| 写回：导出 → 重载校验批注数 → 原子替换 | 写回失败有 alert 提示，但不提供自动重试按钮 |
+| PDF 逐行高亮 / 下划线 / 删除线（UL→UR→LL→LR），划选即浮出工具条（高亮四色 / 下划线 / 删除线 / 评论） | 手势划选以外的入口（键盘选词、双击选词未单独适配） |
+| 文本旁注、手绘、签名注释的类型与控制器 | PencilKit 手绘板、签名面板（控制器已备，UI 未做） |
+| 批注列表：按页列出、点击跳转、单条删除、全部删除 | 批注按类型筛选、整组改色 |
+| 批注显隐（临时移除 + 加回，保存前强制恢复），工具栏 eye 按钮切换 | —— |
+| 写回：导出 → 重载校验批注数 → 原子替换；退出前「保存并退出 / 放弃 / 继续阅读」三选 | 写回失败有 alert 提示，但不提供自动重试按钮 |
 | 三档翻页到 `PDFDisplayMode` 的映射与说明文案 | 自动分栏（auto 目前等同连续滚动） |
-| 显示设置：字号 / 主题 / 边距 / 翻页 / 亮度（无行距段距） | 亮度只存值，未接 `UIScreen.brightness` |
+| 显示设置：字号 / 主题 / 边距 / 翻页 / 亮度（无行距段距），面板标注「字号与页边距只影响文本类格式」 | 亮度只存值，未接 `UIScreen.brightness`；自动夜间 |
 | 全局默认 + 文件级覆盖（JSON 存 UserDefaults） | 覆盖项清理入口（仅切全局时整体清空） |
-| DOCX 单 run 文本替换（XML 层） | ZIP 读写、PPTX/XLSX 预览、EPUB/MOBI |
+| QuickLook 单文件预览（Office / ZIP 包内只读查看） | ZIP 解压与包内浏览页、PPTX/XLSX 编辑、EPUB/MOBI |
+| DOCX 单 run 文本替换（XML 层） | ZIP 读写（`DocxArchiveIO` 未接）、DOCX 编辑 UI |
 
 ## 依赖状态
 
@@ -78,8 +84,10 @@ app-read/
 | 项目 | 状态 |
 | --- | --- |
 | 编译（`swift build` / Xcode） | 未执行 —— 本机无 Swift 工具链 |
-| 单元测试 | 未执行 —— 4 个测试文件已写，共 41 个用例 |
+| 单元测试 | 未执行 —— 5 个测试文件已写，共 48 个用例（新增 `FileRouteTests` 7 个） |
 | 真机 V1–V9（quadPoints 三端对齐、写回保真、ink/stamp 兼容性等） | 未执行 —— 需 macOS + 真机 |
+| 划选工具条（`PDFViewSelectionChanged` 通知、坐标换算、与划词手势的冲突） | 未执行 —— 需真机；代码里已按「有选区不 toggle 工具条」规避 |
+| QuickLook 打开 DOCX / XLSX / PPTX / ZIP | 未执行 —— 需真机确认不崩、正文可读 |
 | 深浅色外观、Dynamic Type 放大、VoiceOver、44pt 命中区 | 未执行 —— 需模拟器逐项走查 |
 | 静态自检（括号配平、禁用 API、裸 RGB 扫描、目录与 target 对应） | 已执行，结果见交付说明 |
 

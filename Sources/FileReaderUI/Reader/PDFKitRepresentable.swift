@@ -1,0 +1,129 @@
+#if os(iOS)
+import SwiftUI
+import PDFKit
+import UIKit
+import FileReaderCore
+
+/// 批注列表的跳转请求：页码 + 目标矩形（`PDFPage` 不能直接做 Equatable，改用页码）。
+struct PDFJump: Equatable {
+    let pageIndex: Int
+    let bounds: CGRect
+}
+
+/// `PDFView` 的 SwiftUI 包装。
+///
+/// 职责：渲染文档、按翻页档位设 `PDFDisplayMode`、把点击 / 选区 / 清选区 / 跳转这些
+/// 只能发生在 UIKit 侧的动作通过闭包和 token 回给 SwiftUI。
+struct PDFKitRepresentable: UIViewRepresentable {
+
+    let document: PDFDocument
+    let mode: PageTurnMode
+    let background: UIColor
+    let clearSelectionToken: Int
+    let jump: PDFJump?
+    let onTap: () -> Void
+    let onSelectionChanged: (PDFSelection?, CGRect) -> Void
+
+    func makeUIView(context: Context) -> PDFView {
+        let view = PDFView()
+        view.document = document
+        view.autoScales = true
+        view.displayDirection = .vertical
+        view.backgroundColor = background
+        mode.apply(to: view)
+
+        let tap = UITapGestureRecognizer(
+            target: context.coordinator,
+            action: #selector(Coordinator.handleTap)
+        )
+        tap.numberOfTapsRequired = 1
+        tap.cancelsTouchesInView = false
+        view.addGestureRecognizer(tap)
+
+        context.coordinator.bind(view: view)
+        return view
+    }
+
+    func updateUIView(_ view: PDFView, context: Context) {
+        context.coordinator.onTap = onTap
+        context.coordinator.onSelectionChanged = onSelectionChanged
+
+        if view.document !== document { view.document = document }
+        if view.backgroundColor != background { view.backgroundColor = background }
+        if view.displayMode != mode.pdfDisplayMode { mode.apply(to: view) }
+
+        context.coordinator.applyClearSelectionIfNeeded(token: clearSelectionToken, in: view)
+        context.coordinator.applyJumpIfNeeded(jump, in: view)
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(onTap: onTap, onSelectionChanged: onSelectionChanged)
+    }
+
+    final class Coordinator: NSObject {
+
+        var onTap: () -> Void
+        var onSelectionChanged: (PDFSelection?, CGRect) -> Void
+
+        private weak var pdfView: PDFView?
+        private var observer: NSObjectProtocol?
+        private var lastClearToken = 0
+        private var lastJump: PDFJump?
+
+        init(onTap: @escaping () -> Void, onSelectionChanged: @escaping (PDFSelection?, CGRect) -> Void) {
+            self.onTap = onTap
+            self.onSelectionChanged = onSelectionChanged
+        }
+
+        deinit {
+            if let observer {
+                NotificationCenter.default.removeObserver(observer)
+            }
+        }
+
+        /// PDFView 没有 selection delegate，只能听 `PDFViewSelectionChanged`。
+        func bind(view: PDFView) {
+            pdfView = view
+            observer = NotificationCenter.default.addObserver(
+                forName: .PDFViewSelectionChanged,
+                object: view,
+                queue: .main
+            ) { [weak self] _ in
+                self?.selectionChanged()
+            }
+        }
+
+        @objc func handleTap() {
+            // 有选区时不触发工具条开关，避免和划选抢手势
+            guard pdfView?.currentSelection == nil else { return }
+            onTap()
+        }
+
+        private func selectionChanged() {
+            guard let view = pdfView else { return }
+            guard let selection = view.currentSelection,
+                  let page = selection.pages.first else {
+                onSelectionChanged(nil, .zero)
+                return
+            }
+            // convert 得到的是含滚动偏移的视图坐标，正好用来定位 SwiftUI 浮层
+            let rect = view.convert(selection.bounds(for: page), from: page)
+            onSelectionChanged(selection, rect)
+        }
+
+        func applyClearSelectionIfNeeded(token: Int, in view: PDFView) {
+            guard token != lastClearToken else { return }
+            lastClearToken = token
+            view.clearSelection()
+        }
+
+        func applyJumpIfNeeded(_ jump: PDFJump?, in view: PDFView) {
+            guard let jump, jump != lastJump else { return }
+            lastJump = jump
+            guard let page = view.document?.page(at: jump.pageIndex) else { return }
+            view.go(to: jump.bounds, on: page)
+        }
+    }
+}
+
+#endif
