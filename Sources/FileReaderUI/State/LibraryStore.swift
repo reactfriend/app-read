@@ -2,7 +2,12 @@ import Foundation
 import Observation
 import FileReaderCore
 
-/// 文件库状态。当前版本直接读写沙盒 Documents，不引入 SwiftData 文件索引（见 README 范围）。
+/// 文件库状态：一个实例对应**一个目录**（根目录或某个文件夹）。
+///
+/// - `rootURL` 恒为文件库根（Documents），回收站、移动目标树、相对路径都以它为准；
+/// - `directoryURL` 是当前浏览的目录，根目录时两者相同。
+///
+/// 仍不引入 SwiftData 文件索引（见 README 范围），列表直接读 `FileManager`。
 @Observable
 public final class LibraryStore {
 
@@ -19,30 +24,50 @@ public final class LibraryStore {
     public private(set) var items: [Item] = []
     public private(set) var errorMessage: String?
 
+    /// 文件库根目录。
     public let rootURL: URL
+    /// 当前浏览目录。
+    public let directoryURL: URL
+
     private let fileManager: FileManager
 
-    public init(rootURL: URL? = nil, fileManager: FileManager = .default) {
+    public init(
+        rootURL: URL? = nil,
+        directoryURL: URL? = nil,
+        fileManager: FileManager = .default
+    ) {
         self.fileManager = fileManager
-        if let rootURL {
-            self.rootURL = rootURL
-        } else {
-            self.rootURL = fileManager.urls(for: .documentDirectory, in: .userDomainMask).first
-                ?? URL(fileURLWithPath: NSTemporaryDirectory())
-        }
+        let resolvedRoot = rootURL
+            ?? fileManager.urls(for: .documentDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSTemporaryDirectory())
+        self.rootURL = resolvedRoot
+        self.directoryURL = directoryURL ?? resolvedRoot
+    }
+
+    public var isRootDirectory: Bool {
+        PathRelation.normalizedPath(directoryURL) == PathRelation.normalizedPath(rootURL)
+    }
+
+    public var title: String {
+        isRootDirectory ? "文件库" : directoryURL.lastPathComponent
     }
 
     public var folders: [Item] { items.filter(\.isDirectory) }
     public var files: [Item] { items.filter { !$0.isDirectory } }
 
+    /// 相对文件库根的路径，如 `报告/年报.pdf`；回收站与信息面板共用。
+    public func relativePath(of item: Item) -> String {
+        PathRelation.relativePath(of: item.url, in: rootURL)
+    }
+
     // MARK: - 加载
 
     public func reload() {
         do {
-            try ensureRootExists()
+            try ensureDirectoryExists()
             let keys: [URLResourceKey] = [.isDirectoryKey, .contentModificationDateKey, .fileSizeKey]
             let urls = try fileManager.contentsOfDirectory(
-                at: rootURL,
+                at: directoryURL,
                 includingPropertiesForKeys: keys,
                 options: [.skipsHiddenFiles]
             )
@@ -66,13 +91,16 @@ public final class LibraryStore {
             }
             errorMessage = nil
         } catch {
-            errorMessage = "读取文件库失败：\(error.localizedDescription)"
+            items = []
+            errorMessage = isRootDirectory
+                ? "读取文件库失败：\(error.localizedDescription)"
+                : "文件夹已不存在，可能已被移动或删除"
         }
     }
 
     // MARK: - 导入
 
-    /// 导入外部文件：体积校验 → 冲突改名 → 复制进沙盒。
+    /// 导入外部文件到当前目录：体积校验 → 冲突改名 → 复制进沙盒。
     @discardableResult
     public func importFiles(from urls: [URL]) -> [Item] {
         if let violation = ImportLimits.validateBatchCount(urls.count) {
@@ -91,12 +119,13 @@ public final class LibraryStore {
                     continue
                 }
 
+                let split = FileNaming.split(source.lastPathComponent)
                 let candidate = FileNaming.uniqueName(
-                    base: FileNaming.split(source.lastPathComponent).base,
-                    pathExtension: FileNaming.split(source.lastPathComponent).pathExtension,
+                    base: split.base,
+                    pathExtension: split.pathExtension,
                     existing: existing + imported.map(\.name)
                 )
-                let destination = rootURL.appendingPathComponent(candidate)
+                let destination = directoryURL.appendingPathComponent(candidate)
                 try fileManager.copyItem(at: source, to: destination)
                 imported.append(Item(
                     id: destination,
@@ -123,23 +152,48 @@ public final class LibraryStore {
         guard !siblings.contains(where: { $0.compare(name, options: .caseInsensitive) == .orderedSame }) else {
             throw FileNamingError.nameConflict(name)
         }
-        let url = rootURL.appendingPathComponent(name, isDirectory: true)
+        let url = directoryURL.appendingPathComponent(name, isDirectory: true)
         try fileManager.createDirectory(at: url, withIntermediateDirectories: true)
         reload()
         return Item(id: url, name: name, isDirectory: true, modifiedAt: Date(), byteSize: 0)
     }
 
+    // MARK: - 重命名 / 移动 / 复制
+
+    @discardableResult
+    public func rename(_ item: Item, to name: String) throws -> URL {
+        let result = try FileOperator(rootURL: rootURL).rename(item.url, to: name)
+        reload()
+        return result
+    }
+
+    @discardableResult
+    public func move(_ item: Item, into directory: URL) throws -> URL {
+        let result = try FileOperator(rootURL: rootURL).move(item.url, into: directory)
+        reload()
+        return result
+    }
+
+    @discardableResult
+    public func duplicate(_ item: Item) throws -> URL {
+        let result = try FileOperator(rootURL: rootURL).duplicate(item.url)
+        reload()
+        return result
+    }
+
     // MARK: - 内部
 
-    private func ensureRootExists() throws {
+    private func ensureDirectoryExists() throws {
         var isDirectory: ObjCBool = false
-        if fileManager.fileExists(atPath: rootURL.path, isDirectory: &isDirectory) {
-            if !isDirectory.boolValue {
-                try fileManager.removeItem(at: rootURL)
-                try fileManager.createDirectory(at: rootURL, withIntermediateDirectories: true)
-            }
-        } else {
-            try fileManager.createDirectory(at: rootURL, withIntermediateDirectories: true)
+        let exists = fileManager.fileExists(atPath: directoryURL.path, isDirectory: &isDirectory)
+        if exists && isDirectory.boolValue { return }
+
+        // 只有根目录可以重建；子文件夹被删/被移走时如实报错，不要凭空造一个空文件夹
+        guard isRootDirectory else { throw CocoaError(.fileNoSuchFile) }
+
+        if exists {
+            try fileManager.removeItem(at: directoryURL)
         }
+        try fileManager.createDirectory(at: directoryURL, withIntermediateDirectories: true)
     }
 }
