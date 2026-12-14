@@ -45,30 +45,36 @@ public struct SettingsView: View {
                 }
 
                 Section("主题") {
-                    HStack(spacing: 16) {
+                    HStack(spacing: 8) {
                         ForEach(ReaderTheme.allCases, id: \.self) { theme in
-                            VStack(spacing: 6) {
-                                Circle()
-                                    .fill(Tokens.palette(for: theme).background)
-                                    .frame(width: 34, height: 34)
-                                    .overlay(
-                                        Circle().strokeBorder(
-                                            store.global.theme == theme ? Color.accentColor : Color.secondary.opacity(0.35),
-                                            lineWidth: store.global.theme == theme ? 2 : 1
-                                        )
-                                    )
-                                Text(theme.title)
-                                    .font(.caption2)
-                                    .foregroundStyle(store.global.theme == theme ? Color.primary : Color.secondary)
-                            }
-                            .frame(maxWidth: .infinity)
-                            .contentShape(Rectangle())
-                            .onTapGesture {
+                            Button {
                                 store.updateGlobal(store.global.setting(theme: theme))
+                            } label: {
+                                VStack(spacing: 6) {
+                                    Circle()
+                                        .fill(Tokens.palette(for: theme).background)
+                                        .frame(width: 30, height: 30)
+                                        .overlay(
+                                            Circle().strokeBorder(
+                                                store.global.theme == theme
+                                                    ? Color.accentColor
+                                                    : Color.secondary.opacity(0.3),
+                                                lineWidth: store.global.theme == theme ? 2 : 1
+                                            )
+                                        )
+                                    Text(theme.title)
+                                        .font(Tokens.textStyle(.caption))
+                                        .foregroundStyle(store.global.theme == theme ? Color.primary : Color.secondary)
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.8)
+                                }
+                                .frame(maxWidth: .infinity)
+                                .frame(minHeight: Tokens.minHitTarget + 12)
+                                .contentShape(Rectangle())
                             }
-                            .accessibilityElement(children: .ignore)
-                            .accessibilityLabel(theme.title)
-                            .accessibilityAddTraits(store.global.theme == theme ? [.isSelected, .isButton] : .isButton)
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("\(theme.title)主题")
+                            .accessibilityAddTraits(store.global.theme == theme ? [.isSelected] : [])
                         }
                     }
                     .padding(.vertical, 4)

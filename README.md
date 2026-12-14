@@ -41,7 +41,7 @@ app-read/
 | PDF 逐行高亮 / 下划线 / 删除线（UL→UR→LL→LR） | 手势划选后弹出工具条（目前只能经 `PDFAnnotationController` 调用） |
 | 文本旁注、手绘、签名注释 | PencilKit 接入、批注列表与整组改色 UI |
 | 批注显隐（临时移除 + 加回，保存前强制恢复） | 隐藏期间新建批注的 UI 入口 |
-| 写回：导出 → 重载校验批注数 → 原子替换 | 写回失败的重试界面（当前静默保留未保存态） |
+| 写回：导出 → 重载校验批注数 → 原子替换 | 写回失败有 alert 提示，但不提供自动重试按钮 |
 | 三档翻页到 `PDFDisplayMode` 的映射与说明文案 | 自动分栏（auto 目前等同连续滚动） |
 | 显示设置：字号 / 主题 / 边距 / 翻页 / 亮度（无行距段距） | 亮度只存值，未接 `UIScreen.brightness` |
 | 全局默认 + 文件级覆盖（JSON 存 UserDefaults） | 覆盖项清理入口（仅切全局时整体清空） |
@@ -52,6 +52,13 @@ app-read/
 - `dependencies` 为空。ZIPFoundation、SwiftSheets 均未接入：文档要求三项证据（源码仓、许可证、API 用例）齐备后再登记。
 - `DocxLiteralEditor` 通过 `DocxArchiveIO` 协议留出口，未接 ZIP 时注入 `UnavailableDocxArchiveIO`，调用即抛 `archiveBackendUnavailable`。
 
+## 界面口径
+
+- 颜色、字号、命中区只从 `Sources/FileReaderUI/Design/Tokens.swift` 取：`Tokens.palette(for:)` 给出 5 套主题的 light/dark 双值，`Tokens.textStyle(_:)` 给界面语义字号，`Tokens.readingFont(size:family:)` 只给阅读正文。
+- 界面文字跟随 Dynamic Type；阅读正文由用户在 12–32 之间显式设定，这是刻意例外。
+- 所有可点区域 ≥ 44pt；图标统一 SF Symbols；工具条走 `safeAreaInset`，不用浮动胶囊。
+- 详细规则见项目 Skill `filereader-ios-ui`（含 5 套主题的语义映射表与禁止写法）。
+
 ## 验证边界
 
 | 项目 | 状态 |
@@ -59,6 +66,7 @@ app-read/
 | 编译（`swift build` / Xcode） | 未执行 —— 本机无 Swift 工具链 |
 | 单元测试 | 未执行 —— 4 个测试文件已写，共 41 个用例 |
 | 真机 V1–V9（quadPoints 三端对齐、写回保真、ink/stamp 兼容性等） | 未执行 —— 需 macOS + 真机 |
-| 静态自检（括号配平、禁用 API、目录与 target 对应） | 见本次交付说明 |
+| 深浅色外观、Dynamic Type 放大、VoiceOver、44pt 命中区 | 未执行 —— 需模拟器逐项走查 |
+| 静态自检（括号配平、禁用 API、裸 RGB 扫描、目录与 target 对应） | 已执行，结果见交付说明 |
 
 未能在本机验证的结论一律记为 `identified`，不得写成「已通过」。

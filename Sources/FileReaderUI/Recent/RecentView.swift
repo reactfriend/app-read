@@ -20,6 +20,7 @@ public struct RecentView: View {
                         systemImage: "clock",
                         description: Text("打开文件库里的文档后，这里会按时间倒序排列")
                     )
+                    .padding(.vertical, 24)
                 } else {
                     ForEach(recentFiles) { file in
                         Button {
@@ -27,22 +28,29 @@ public struct RecentView: View {
                         } label: {
                             HStack(spacing: 12) {
                                 Image(systemName: "book.closed")
+                                    .font(Tokens.textStyle(.body))
                                     .foregroundStyle(.tint)
-                                    .frame(width: 24)
+                                    .frame(width: 28, alignment: .center)
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(file.name).lineLimit(1)
+                                    Text(file.name)
+                                        .font(Tokens.textStyle(.body))
+                                        .lineLimit(1)
                                     Text(file.modifiedAt, format: .relative(presentation: .named))
-                                        .font(.caption)
+                                        .font(Tokens.textStyle(.footnote))
                                         .foregroundStyle(.secondary)
                                 }
-                                Spacer()
+                                Spacer(minLength: 0)
                             }
+                            .frame(minHeight: Tokens.minHitTarget)
                             .contentShape(Rectangle())
+                            .accessibilityElement(children: .combine)
                         }
                         .buttonStyle(.plain)
+                        .accessibilityHint("打开阅读")
                     }
                 }
             }
+            .listStyle(.insetGrouped)
             .navigationTitle("最近阅读")
             .task { store.reload() }
             .fullScreenCover(item: $openFile) { file in

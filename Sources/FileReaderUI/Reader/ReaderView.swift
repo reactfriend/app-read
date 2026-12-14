@@ -51,14 +51,20 @@ public struct ReaderView: View {
         let palette = Tokens.palette(for: settings.theme)
 
         ZStack(alignment: .bottom) {
-            PDFKitRepresentable(document: document, mode: settings.pageTurnMode) {
+            PDFKitRepresentable(
+                document: document,
+                mode: settings.pageTurnMode,
+                background: UIColor(palette.background)
+            ) {
                 withAnimation(.easeInOut(duration: 0.18)) { showToolbar.toggle() }
             }
             .ignoresSafeArea()
 
-            toolbar(controller: controller, settings: settings, palette: palette)
+            // 工具条默认隐藏，点页面淡入；用浮层而非 safeAreaInset，
+            // 避免隐藏时仍占掉 52pt 正文高度。
+            toolbar(controller: controller, palette: palette)
                 .opacity(showToolbar ? 1 : 0)
-                .offset(y: showToolbar ? 0 : 90)
+                .offset(y: showToolbar ? 0 : 12)
                 .allowsHitTesting(showToolbar)
                 .animation(.easeInOut(duration: 0.18), value: showToolbar)
         }
@@ -87,39 +93,49 @@ public struct ReaderView: View {
     @ViewBuilder
     private func toolbar(
         controller: PDFAnnotationController,
-        settings: ReaderSettings,
         palette: Tokens.Palette
     ) -> some View {
-        HStack(spacing: 18) {
-            Button {
+        HStack(spacing: 8) {
+            toolbarButton("返回", systemImage: "chevron.left") {
                 if controller.hasUnsavedChanges { showExitChoice = true } else { dismiss() }
-            } label: {
-                Image(systemName: "chevron.left")
             }
-            .accessibilityLabel("返回")
 
-            Button { showPanel = true } label: {
-                Image(systemName: "textformat.size")
+            toolbarButton("显示设置", systemImage: "textformat.size") {
+                showPanel = true
             }
-            .accessibilityLabel("显示设置")
 
-            Spacer()
+            Spacer(minLength: 0)
 
             if controller.hasUnsavedChanges {
-                Button { save(controller) } label: {
-                    Label("保存", systemImage: "square.and.arrow.down")
-                        .labelStyle(.titleAndIcon)
+                toolbarButton("保存批注", systemImage: "square.and.arrow.down") {
+                    save(controller)
                 }
             }
         }
-        .font(.system(size: 18))
-        .foregroundStyle(palette.label)
-        .padding(.horizontal, 20)
+        .padding(.horizontal, 8)
         .frame(height: Tokens.toolbarHeight)
         .frame(maxWidth: .infinity)
-        .background(.ultraThinMaterial, in: Capsule())
-        .padding(.horizontal, 16)
-        .padding(.bottom, 12)
+        .foregroundStyle(palette.label)
+        .background(.regularMaterial)
+        .overlay(alignment: .top) {
+            Divider()
+        }
+        .transition(.move(edge: .bottom).combined(with: .opacity))
+    }
+
+    private func toolbarButton(
+        _ label: String,
+        systemImage: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .font(Tokens.textStyle(.body))
+                .frame(width: Tokens.minHitTarget, height: Tokens.minHitTarget)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
     }
 
     // MARK: - 动作
@@ -167,6 +183,7 @@ public struct ReaderView: View {
 private struct PDFKitRepresentable: UIViewRepresentable {
     let document: PDFDocument
     let mode: PageTurnMode
+    let background: UIColor
     let onTap: () -> Void
 
     func makeUIView(context: Context) -> PDFView {
@@ -175,7 +192,7 @@ private struct PDFKitRepresentable: UIViewRepresentable {
         view.autoScales = true
         view.displayMode = mode.pdfDisplayMode
         view.displayDirection = .vertical
-        view.backgroundColor = .black
+        view.backgroundColor = background
         mode.apply(to: view)
 
         let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleTap))
@@ -187,6 +204,7 @@ private struct PDFKitRepresentable: UIViewRepresentable {
 
     func updateUIView(_ view: PDFView, context: Context) {
         if view.document !== document { view.document = document }
+        if view.backgroundColor != background { view.backgroundColor = background }
         if view.displayMode != mode.pdfDisplayMode { mode.apply(to: view) }
     }
 
@@ -206,73 +224,102 @@ private struct ReaderSettingsPanel: View {
     @Binding var settings: ReaderSettings
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            // 字号
-            HStack {
-                Text("字号")
+        VStack(alignment: .leading, spacing: 24) {
+            row("字号") {
                 Slider(
                     value: Binding(
                         get: { Double(settings.fontSize) },
                         set: { settings = settings.setting(fontSize: Int($0.rounded())) }
                     ),
-                    in: 12...32,
+                    in: Double(ReaderSettings.fontSizeRange.lowerBound)...Double(ReaderSettings.fontSizeRange.upperBound),
                     step: 1
                 )
-                Text("\(Int(settings.fontSize))")
+                .accessibilityLabel("正文字号")
+                .accessibilityValue("\(settings.fontSize) 磅")
+
+                Text("\(settings.fontSize)")
+                    .font(Tokens.textStyle(.body))
                     .monospacedDigit()
-                    .frame(width: 28, alignment: .trailing)
+                    .foregroundStyle(.secondary)
+                    .frame(minWidth: 28, alignment: .trailing)
             }
 
-            // 主题
-            HStack(spacing: 12) {
-                ForEach(ReaderTheme.allCases, id: \.self) { item in
-                    Button {
-                        settings = settings.setting(theme: item)
-                    } label: {
-                        Circle()
-                            .fill(Tokens.palette(for: item).background)
-                            .frame(width: 30, height: 30)
-                            .overlay(
-                                Circle().strokeBorder(
-                                    settings.theme == item ? Color.accentColor : Color.secondary.opacity(0.4),
-                                    lineWidth: settings.theme == item ? 2 : 1
+            row("主题") {
+                HStack(spacing: 6) {
+                    ForEach(ReaderTheme.allCases, id: \.self) { item in
+                        Button {
+                            settings = settings.setting(theme: item)
+                        } label: {
+                            Circle()
+                                .fill(Tokens.palette(for: item).background)
+                                .frame(width: 28, height: 28)
+                                .overlay(
+                                    Circle().strokeBorder(
+                                        settings.theme == item ? Color.accentColor : Color(.separator),
+                                        lineWidth: settings.theme == item ? 2 : 0.5
+                                    )
                                 )
-                            )
+                                .frame(width: Tokens.minHitTarget, height: Tokens.minHitTarget)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(item.title)
+                        .accessibilityAddTraits(settings.theme == item ? [.isSelected] : [])
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(item.title)
                 }
             }
 
-            // 页边距
-            Picker("页边距", selection: Binding(
-                get: { settings.margin },
-                set: { settings = settings.setting(margin: $0) }
-            )) {
-                ForEach(ReaderMargin.allCases, id: \.self) { item in
-                    Text(item.title).tag(item)
+            row("页边距") {
+                Picker("页边距", selection: Binding(
+                    get: { settings.margin },
+                    set: { settings = settings.setting(margin: $0) }
+                )) {
+                    ForEach(ReaderMargin.allCases, id: \.self) { item in
+                        Text(item.title).tag(item)
+                    }
                 }
+                .pickerStyle(.segmented)
+                .labelsHidden()
             }
-            .pickerStyle(.segmented)
 
-            // 翻页方式（行距、段距已在 v3.1.1 移除，不出现）
-            Picker("翻页方式", selection: Binding(
-                get: { settings.pageTurnMode },
-                set: { settings = settings.setting(pageTurnMode: $0) }
-            )) {
-                ForEach(PageTurnMode.allCases, id: \.self) { item in
-                    Text(item.title).tag(item)
+            row("翻页") {
+                Picker("翻页方式", selection: Binding(
+                    get: { settings.pageTurnMode },
+                    set: { settings = settings.setting(pageTurnMode: $0) }
+                )) {
+                    ForEach(PageTurnMode.allCases, id: \.self) { item in
+                        Text(item.title).tag(item)
+                    }
                 }
+                .pickerStyle(.segmented)
+                .labelsHidden()
             }
-            .pickerStyle(.segmented)
 
-            Text(settings.pageTurnMode.pdfCapabilityNote ?? " ")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
+            if let note = settings.pageTurnMode.pdfCapabilityNote {
+                Text(note)
+                    .font(Tokens.textStyle(.footnote))
+                    .foregroundStyle(.secondary)
+            }
 
             Spacer(minLength: 0)
         }
-        .padding(20)
+        .font(Tokens.textStyle(.body))
+        .padding(.horizontal, 20)
+        .padding(.top, 8)
+    }
+
+    /// 左标签 + 右控件，标签宽度固定，避免滑杆与数值来回跳。
+    private func row<Content: View>(
+        _ title: String,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        HStack(alignment: .center, spacing: 12) {
+            Text(title)
+                .font(Tokens.textStyle(.subheadline))
+                .foregroundStyle(.secondary)
+                .frame(width: 56, alignment: .leading)
+            content()
+        }
     }
 }
 

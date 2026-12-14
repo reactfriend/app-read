@@ -2,7 +2,8 @@ import SwiftUI
 import UniformTypeIdentifiers
 import FileReaderCore
 
-/// 文件库：根目录文件夹网格 + 文件列表 + 导入 + 新建文件夹（文档 §5）。
+/// 文件库：根目录文件夹 + 文件列表 + 导入 + 新建文件夹（文档 §5）。
+/// 视觉遵循 HIG：系统分组列表、语义字号、44pt 命中区、不自造卡片。
 public struct LibraryView: View {
 
     @State private var store = LibraryStore()
@@ -20,8 +21,7 @@ public struct LibraryView: View {
                 if !store.folders.isEmpty {
                     Section("文件夹") {
                         ForEach(store.folders) { folder in
-                            Label(folder.name, systemImage: "folder")
-                                .frame(minHeight: Tokens.rowHeight - 12, alignment: .leading)
+                            FolderRow(item: folder)
                         }
                     }
                 }
@@ -31,8 +31,9 @@ public struct LibraryView: View {
                         ContentUnavailableView(
                             "还没有文件",
                             systemImage: "doc",
-                            description: Text("右上角「＋」导入 PDF、Office 文档或电子书")
+                            description: Text("点右上角「＋」导入 PDF、Office 文档或电子书")
                         )
+                        .padding(.vertical, 24)
                     } else {
                         ForEach(store.files) { file in
                             Button {
@@ -41,10 +42,12 @@ public struct LibraryView: View {
                                 FileRow(item: file)
                             }
                             .buttonStyle(.plain)
+                            .accessibilityHint("打开阅读")
                         }
                     }
                 }
             }
+            .listStyle(.insetGrouped)
             .navigationTitle("文件库")
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
@@ -53,8 +56,11 @@ public struct LibraryView: View {
                         Button("新建文件夹", systemImage: "folder.badge.plus") { showNewFolder = true }
                     } label: {
                         Image(systemName: "plus")
+                            .font(Tokens.textStyle(.body, weight: .semibold))
+                            .frame(width: Tokens.minHitTarget, height: Tokens.minHitTarget)
+                            .contentShape(Rectangle())
                     }
-                    .accessibilityLabel("新建")
+                    .accessibilityLabel("导入或新建文件夹")
                 }
             }
             .fileImporter(
@@ -100,10 +106,32 @@ public struct LibraryView: View {
                 Text(alertMessage ?? "")
             }
             .task { store.reload() }
+            .refreshable { store.reload() }
             .fullScreenCover(item: $openFile) { file in
                 ReaderView(fileURL: file.url)
             }
         }
+    }
+}
+
+// MARK: - 行
+
+private struct FolderRow: View {
+    let item: LibraryStore.Item
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "folder.fill")
+                .font(Tokens.textStyle(.body))
+                .foregroundStyle(.tint)
+                .frame(width: 28, alignment: .center)
+            Text(item.name)
+                .font(Tokens.textStyle(.body))
+                .lineLimit(1)
+            Spacer(minLength: 0)
+        }
+        .frame(minHeight: Tokens.minHitTarget)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -113,24 +141,30 @@ private struct FileRow: View {
     var body: some View {
         HStack(spacing: 12) {
             Image(systemName: iconName)
+                .font(Tokens.textStyle(.body))
                 .foregroundStyle(.tint)
-                .frame(width: 24)
+                .frame(width: 28, alignment: .center)
+
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.name)
+                    .font(Tokens.textStyle(.body))
                     .lineLimit(1)
                 Text(item.modifiedAt, format: .dateTime.year().month().day())
-                    .font(.caption)
+                    .font(Tokens.textStyle(.footnote))
                     .foregroundStyle(.secondary)
             }
-            Spacer()
+
+            Spacer(minLength: 0)
         }
+        .frame(minHeight: Tokens.minHitTarget)
         .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
     }
 
     private var iconName: String {
         switch item.url.pathExtension.lowercased() {
         case "pdf": return "doc.richtext"
-        case "epub", "mobi", "azw3": return "book"
+        case "epub", "mobi", "azw3": return "book.closed"
         case "docx", "doc": return "doc.text"
         case "xlsx", "xls": return "tablecells"
         case "zip": return "archivebox"
