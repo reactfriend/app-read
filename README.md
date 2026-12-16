@@ -62,6 +62,14 @@ app-read/
 - 完整：`swift test`（macOS）。
 - CI：`.github/workflows/tests.yml` 两个 job，`ubuntu-latest` 跑纯逻辑、`macos-15` 跑完整用例；仓库还没有 remote，推上去才会触发。
 
+在 Windows 上跑纯逻辑层，需要三件东西齐全，缺一件都跑不起来：
+
+1. Swift 官方 Windows 工具链（默认装到 `%LOCALAPPDATA%\Programs\Swift`）。
+2. Visual Studio 2022 Build Tools 的「使用 C++ 的桌面开发」工作负载——Swift for Windows 用它的 MSVC 链接器，没有就是 `link.exe not found`。
+3. **Smart App Control 关闭**。开启状态下未签名的 `swiftc.exe` 会被直接拦截（`应用程序控制策略已阻止此文件`），换安装路径也绕不过。关掉后无法再打开，只能重装系统，这一步要自己决定。
+
+三件齐全后执行 `pwsh -File scripts/test-pure.ps1`，脚本会自己找 Swift、导入 `vcvars64.bat` 的 MSVC 环境再跑测试。
+
 黑盒（模拟器 / 真机点按）只能在 macOS 上做：先按「运行方式」第 2 步建 iOS App target，再按 §13.4 手工执行 V1–V9；XCUITest 自动化要等这个 App target 存在之后才能加。Windows 上没有替代方案——iOS 模拟器是 macOS 组件，`docker`、WSL 都补不上 iOS SDK。
 
 ## 隐私清单
