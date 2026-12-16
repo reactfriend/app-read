@@ -16,6 +16,8 @@ struct AnnotationListPanel: View {
 
     @Environment(\.dismiss) private var dismiss
     @State private var pendingClear = false
+    /// `PDFAnnotationController` 不是可观察对象，删除后要靠这个令牌让 `rows` 重算。
+    @State private var revision = 0
 
     private struct Row: Identifiable {
         let id: ObjectIdentifier
@@ -53,6 +55,7 @@ struct AnnotationListPanel: View {
     }
 
     private var rows: [Row] {
+        _ = revision
         var result: [Row] = []
         for index in 0..<document.pageCount {
             guard let page = document.page(at: index) else { continue }
@@ -76,7 +79,10 @@ struct AnnotationListPanel: View {
                     } description: {
                         Text("显示批注后才能查看和管理")
                     } actions: {
-                        Button("显示批注") { controller.setAnnotationsHidden(false) }
+                        Button("显示批注") {
+                            controller.setAnnotationsHidden(false)
+                            revision += 1
+                        }
                     }
                 } else if rows.isEmpty {
                     ContentUnavailableView(
@@ -112,6 +118,7 @@ struct AnnotationListPanel: View {
                             .swipeActions {
                                 Button("删除", role: .destructive) {
                                     let removed = controller.remove([row.annotation])
+                                    revision += 1
                                     onEdit(removed)
                                 }
                             }
@@ -134,6 +141,7 @@ struct AnnotationListPanel: View {
             .confirmationDialog("删除全部批注？", isPresented: $pendingClear, titleVisibility: .visible) {
                 Button("删除 \(rows.count) 处", role: .destructive) {
                     let removed = controller.remove(rows.map(\.annotation))
+                    revision += 1
                     onEdit(removed)
                 }
                 Button("取消", role: .cancel) {}

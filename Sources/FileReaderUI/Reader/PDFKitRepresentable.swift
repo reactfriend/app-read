@@ -44,7 +44,8 @@ struct PDFKitRepresentable: UIViewRepresentable {
 
         context.coordinator.bind(view: view)
         context.coordinator.onPageChanged = onPageChanged
-        context.coordinator.reportCurrentPage(in: view)
+        // 首次布局会自己发一次 PDFViewPageChanged，当成「用户翻页」会把上次进度冲成第 1 页；
+        // 页数由 `PDFReaderView.load` 从 PDFDocument 直接取，这里不主动上报。
         return view
     }
 
@@ -81,6 +82,8 @@ struct PDFKitRepresentable: UIViewRepresentable {
         private var lastClearToken = 0
         private var lastJump: PDFJump?
         private var lastPageIndex = -1
+        /// 首次 `PDFViewPageChanged` 由布局触发，不算用户翻页
+        private var hasReceivedPageEvent = false
 
         init(
             onTap: @escaping () -> Void,
@@ -122,7 +125,16 @@ struct PDFKitRepresentable: UIViewRepresentable {
         }
 
         /// 只在页码真的变了时才回调，避免滚动时反复写库。
+        /// 首次回调来自布局本身，跳过——否则一打开就把「读到第 37 页」改写成第 1 页。
         func reportCurrentPage(in view: PDFView) {
+            if !hasReceivedPageEvent {
+                hasReceivedPageEvent = true
+                return
+            }
+            markPage(in: view)
+        }
+
+        private func markPage(in view: PDFView) {
             guard let document = view.document else { return }
             let total = document.pageCount
             guard total > 0 else { return }

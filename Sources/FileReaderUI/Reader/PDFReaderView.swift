@@ -32,7 +32,8 @@ public struct PDFReaderView: View {
 
     /// 本轮改动计数：弹窗里的 N 与明细。落库的记录只是崩溃兜底，界面以这里为准。
     @State private var tally = EditTally()
-    @State private var currentPageIndex = 0
+    /// `PDFAnnotationController` 不是可观察对象：批注显隐变化后靠这个令牌让工具条重算标题
+    @State private var chromeRevision = 0
     @State private var pageCount = 0
 
     // 划选态：选区 + 选区在 PDFView 视图坐标里的矩形（用来定位浮动工具条）
@@ -189,6 +190,10 @@ public struct PDFReaderView: View {
         .onChange(of: settings.brightness) { _, newValue in
             brightness.apply(newValue)
         }
+        // 批注列表里也能切换显隐，关掉面板时同步工具条标题
+        .onChange(of: showAnnotationList) { _, shown in
+            if !shown { chromeRevision += 1 }
+        }
         .onAppear { brightness.apply(settings.brightness) }
     }
 
@@ -213,6 +218,9 @@ public struct PDFReaderView: View {
         palette: Tokens.Palette
     ) -> some View {
         HStack(spacing: 8) {
+            let annotationsVisible = controller.isAnnotationDisplayEnabled
+            _ = chromeRevision
+
             toolbarButton("返回", systemImage: "chevron.left") {
                 if controller.hasUnsavedChanges { showExitChoice = true } else { dismiss() }
             }
@@ -226,10 +234,11 @@ public struct PDFReaderView: View {
             }
 
             toolbarButton(
-                controller.isAnnotationDisplayEnabled ? "隐藏批注" : "显示批注",
-                systemImage: controller.isAnnotationDisplayEnabled ? "eye.slash" : "eye"
+                annotationsVisible ? "隐藏批注" : "显示批注",
+                systemImage: annotationsVisible ? "eye.slash" : "eye"
             ) {
-                controller.setAnnotationsHidden(controller.isAnnotationDisplayEnabled)
+                controller.setAnnotationsHidden(annotationsVisible)
+                chromeRevision += 1
             }
 
             Spacer(minLength: 0)
@@ -342,13 +351,13 @@ public struct PDFReaderView: View {
         self.settings = loaded
 
         pageCount = document.pageCount
-        store.markOpened(fileURL: fileURL, pageIndex: 0, pageCount: document.pageCount)
+        // 只刷新页数、不动页码：打开等于把上次进度清零会让「最近阅读」丢掉位置
+        store.markOpened(fileURL: fileURL, pageCount: document.pageCount)
         // 打开时消费一次：上次崩溃留下的标记只提示、不提供恢复（文档 §6.3）
         crashNotice = store.consumeCrashNotice(for: fileURL)
     }
 
     private func recordProgress(pageIndex: Int, pageCount total: Int) {
-        currentPageIndex = pageIndex
         pageCount = total
         session?.updateProgress(fileURL: fileURL, pageIndex: pageIndex, pageCount: total)
     }

@@ -69,16 +69,6 @@ public final class ReaderSessionStore {
         save()
     }
 
-    public func removeRecent(_ row: RecentFile) {
-        context.delete(row)
-        save()
-    }
-
-    public func clearRecents() {
-        for row in recents() { context.delete(row) }
-        save()
-    }
-
     // MARK: - 待同步标记
 
     public func recordEdit(fileURL: URL, added: Int = 0, updated: Int = 0, deleted: Int = 0) {

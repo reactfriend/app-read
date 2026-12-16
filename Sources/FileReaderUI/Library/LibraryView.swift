@@ -164,12 +164,24 @@ struct DirectoryView: View {
 
             Section("文件") {
                 if store.files.isEmpty {
-                    ContentUnavailableView(
-                        "还没有文件",
-                        systemImage: "doc",
-                        description: Text("点右上角「＋」导入 PDF、Office 文档或电子书")
-                    )
-                    .padding(.vertical, 24)
+                    if let message = store.errorMessage {
+                        // 文件夹被外部删掉时，别用「还没有文件」假装是空目录
+                        ContentUnavailableView {
+                            Label("无法读取", systemImage: "exclamationmark.triangle")
+                        } description: {
+                            Text(message)
+                        } actions: {
+                            Button("重试") { store.reload() }
+                        }
+                        .padding(.vertical, 24)
+                    } else {
+                        ContentUnavailableView(
+                            "还没有文件",
+                            systemImage: "doc",
+                            description: Text("点右上角「＋」导入 PDF、Office 文档或电子书")
+                        )
+                        .padding(.vertical, 24)
+                    }
                 } else {
                     ForEach(store.files) { file in
                         Button {
