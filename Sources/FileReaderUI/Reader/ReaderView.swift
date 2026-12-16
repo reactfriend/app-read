@@ -1,16 +1,16 @@
 import SwiftUI
-import SwiftData
 import FileReaderCore
 
 /// 阅读器容器（文档 §3 三级页）：先判格式，再交给对应阅读器。
 ///
 /// 路由决策在 `FileRoute`（Core，可单测），这里只做映射，
 /// 因此 `LibraryView` / `RecentView` 点文件时统一进 `ReaderView`，不需要各自判断扩展名。
+///
+/// 「最近阅读」由真正渲染成功的那一层记录（PDF 读到文档后、QuickLook 能预览时），
+/// 容器本身不写——否则打开一个不支持的格式也会被记成读过。
 public struct ReaderView: View {
 
     public let fileURL: URL
-
-    @Environment(\.modelContext) private var modelContext
 
     public init(fileURL: URL) {
         self.fileURL = fileURL
@@ -18,10 +18,6 @@ public struct ReaderView: View {
 
     public var body: some View {
         routed
-            // 所有格式都在这里落一条「最近阅读」；PDF 读取页数后会再补进度。
-            .task {
-                ReaderSessionStore(context: modelContext).markOpened(fileURL: fileURL)
-            }
     }
 
     @ViewBuilder

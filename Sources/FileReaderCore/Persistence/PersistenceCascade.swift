@@ -43,6 +43,65 @@ public enum PersistenceCascade {
         return isDirectory && candidate.hasPrefix(key + "/")
     }
 
+    // MARK: - 改键（改名 / 移动）
+
+    /// 改名或移动之后改写记录里的路径，保住「读到第几页」（文档 §4.4）。
+    ///
+    /// 只改路径，不动页码；文件夹会连带改写子孙记录。
+    /// 目标位置已经有记录时（同一本书两个路径都读过），保留目标那条、丢掉旧的一条，
+    /// 避免撞唯一约束。写库失败就整体回滚，让调用方看到「记录没跟上」而不是脏上下文。
+    /// - Returns: 实际改写成功的记录条数。
+    @discardableResult
+    public static func rekey(
+        from oldPath: String,
+        to newPath: String,
+        isDirectory: Bool,
+        context: ModelContext
+    ) -> Int {
+        guard !oldPath.isEmpty, !newPath.isEmpty, oldPath != newPath else { return 0 }
+
+        let recentsAll = recents(in: context)
+        let matched = recentsAll.filter { matches($0.relativePath, key: oldPath, isDirectory: isDirectory) }
+        let matchedPendings = pendings(in: context)
+            .filter { matches($0.relativePath, key: oldPath, isDirectory: isDirectory) }
+        guard !matched.isEmpty || !matchedPendings.isEmpty else { return 0 }
+
+        // 没被这次改名覆盖的记录还占着原位置，改写时不能落到同一个键上
+        var occupied = Set(recentsAll.map(\.relativePath))
+        for row in matched { occupied.remove(row.relativePath) }
+
+        var rewritten = 0
+        for row in matched {
+            let target = rewrittenPath(row.relativePath, from: oldPath, to: newPath)
+            if occupied.contains(target) {
+                context.delete(row)
+                continue
+            }
+            row.relativePath = target
+            occupied.insert(target)
+            rewritten += 1
+        }
+
+        // 待同步标记只是崩溃兜底，改名后旧标记已经没有意义，直接清掉
+        for row in matchedPendings {
+            context.delete(row)
+        }
+
+        do {
+            try context.save()
+        } catch {
+            context.rollback()
+            return 0
+        }
+        return rewritten
+    }
+
+    /// `旧前缀` → `新前缀`；非文件夹只匹配完全相同的那一条。
+    private static func rewrittenPath(_ path: String, from oldPath: String, to newPath: String) -> String {
+        guard path != oldPath else { return newPath }
+        return newPath + String(path.dropFirst(oldPath.count))
+    }
+
     // MARK: - 启动对账
 
     @discardableResult

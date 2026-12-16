@@ -155,7 +155,9 @@ struct RecycleBinView: View {
     @State private var entries: [TrashEntry] = []
     @State private var pendingPurge: TrashEntry?
     @State private var confirmEmpty = false
+    /// 失败才弹 alert；恢复、清空这类成功反馈走提示条
     @State private var message: String?
+    @State private var notice: String?
 
     private var rootURL: URL {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
@@ -201,6 +203,7 @@ struct RecycleBinView: View {
                 }
             }
             .task { reload() }
+            .notice($notice)
             .confirmationDialog(
                 "彻底删除「\(pendingPurge?.name ?? "")」？",
                 isPresented: Binding(
@@ -265,6 +268,8 @@ struct RecycleBinView: View {
     }
 
     private func reload() {
+        // 打开回收站时先按 30 天规则清一遍，过期项不该再出现在列表里
+        _ = store.purgeExpired()
         entries = store.load()
     }
 
@@ -272,11 +277,11 @@ struct RecycleBinView: View {
         do {
             switch try store.restore(entry) {
             case .restored(let url):
-                message = "已恢复到文件库：「\(url.lastPathComponent)」"
+                notice = "已恢复：「\(url.lastPathComponent)」"
             case .renamed(_, let newName):
-                message = "原位置已有同名文件，已恢复为「\(newName)」"
+                notice = "原位置已有同名文件，已恢复为「\(newName)」"
             case .fellBackToRoot(let url):
-                message = "原文件夹已不存在，已恢复到文件库根目录：「\(url.lastPathComponent)」"
+                notice = "原文件夹已不存在，已恢复到根目录：「\(url.lastPathComponent)」"
             }
             reload()
         } catch let error as TrashError {
@@ -289,6 +294,7 @@ struct RecycleBinView: View {
     private func purgePending() {
         guard let entry = pendingPurge else { return }
         pendingPurge = nil
+        let name = entry.name
         do {
             try store.purge(entry)
             // 彻底删除 = 文件真的没了，连带清掉它的最近阅读与待同步记录
@@ -298,6 +304,7 @@ struct RecycleBinView: View {
                 context: modelContext
             )
             reload()
+            notice = "已彻底删除「\(name)」"
         } catch let error as TrashError {
             message = error.message
         } catch {
@@ -316,7 +323,7 @@ struct RecycleBinView: View {
                     context: modelContext
                 )
             }
-            message = "已清空 \(count) 项"
+            notice = "已清空 \(count) 项"
             reload()
         } catch let error as TrashError {
             message = error.message

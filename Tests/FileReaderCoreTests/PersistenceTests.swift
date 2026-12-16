@@ -131,6 +131,70 @@ final class PersistenceTests: XCTestCase {
         XCTAssertEqual(row.pageDescription, "")
     }
 
+    // MARK: - 改键（改名 / 移动保留阅读记忆）
+
+    func testRekeyKeepsProgressWhenFileRenamed() throws {
+        let context = try makeContext()
+        let row = RecentFile(relativePath: "报告.pdf", displayName: "报告.pdf", lastPageIndex: 36, pageCount: 100)
+        context.insert(row)
+        try context.save()
+
+        let rewritten = PersistenceCascade.rekey(
+            from: "报告.pdf",
+            to: "季度报告.pdf",
+            isDirectory: false,
+            context: context
+        )
+
+        XCTAssertEqual(rewritten, 1)
+        let recents = try context.fetch(FetchDescriptor<RecentFile>())
+        XCTAssertEqual(recents.map(\.relativePath), ["季度报告.pdf"])
+        // 进度必须原样保留，这是「改名后还记得读到哪」的关键
+        XCTAssertEqual(recents.first?.lastPageIndex, 36)
+        XCTAssertEqual(recents.first?.pageCount, 100)
+    }
+
+    func testRekeyRewritesDescendantsWhenFolderMoved() throws {
+        let context = try makeContext()
+        context.insert(RecentFile(relativePath: "报告/年报.pdf", displayName: "年报.pdf", lastPageIndex: 3, pageCount: 9))
+        context.insert(RecentFile(relativePath: "报告/季报.pdf", displayName: "季报.pdf"))
+        context.insert(RecentFile(relativePath: "笔记.md", displayName: "笔记.md"))
+        context.insert(PendingAnnotationSync(relativePath: "报告/年报.pdf"))
+        try context.save()
+
+        let rewritten = PersistenceCascade.rekey(
+            from: "报告",
+            to: "归档/报告",
+            isDirectory: true,
+            context: context
+        )
+
+        XCTAssertEqual(rewritten, 2)
+        let paths = try context.fetch(FetchDescriptor<RecentFile>()).map(\.relativePath).sorted()
+        XCTAssertEqual(paths, ["归档/报告/年报.pdf", "归档/报告/季报.pdf", "笔记.md"])
+        let pendings = try context.fetch(FetchDescriptor<PendingAnnotationSync>())
+        XCTAssertTrue(pendings.isEmpty, "改名后旧的崩溃兜底标记应当清掉")
+    }
+
+    func testRekeyDropsOldRowWhenTargetAlreadyRecorded() throws {
+        let context = try makeContext()
+        context.insert(RecentFile(relativePath: "a.pdf", displayName: "a.pdf"))
+        context.insert(RecentFile(relativePath: "b.pdf", displayName: "b.pdf", lastPageIndex: 9, pageCount: 10))
+        try context.save()
+
+        let rewritten = PersistenceCascade.rekey(
+            from: "a.pdf",
+            to: "b.pdf",
+            isDirectory: false,
+            context: context
+        )
+
+        XCTAssertEqual(rewritten, 0)
+        let recents = try context.fetch(FetchDescriptor<RecentFile>())
+        XCTAssertEqual(recents.map(\.relativePath), ["b.pdf"])
+        XCTAssertEqual(recents.first?.lastPageIndex, 9, "保留目标那条的进度")
+    }
+
     // MARK: - 待同步标记
 
     func testPendingSyncUsesRelativePathAsUniqueKey() throws {

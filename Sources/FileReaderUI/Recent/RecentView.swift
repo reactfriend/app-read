@@ -29,6 +29,7 @@ public struct RecentView: View {
     @State private var rows: [Row] = []
     @State private var openedFile: OpenedFile?
     @State private var pendingClear = false
+    @State private var notice: String?
 
     public init() {}
 
@@ -45,7 +46,7 @@ public struct RecentView: View {
                 } else {
                     ForEach(rows) { row in
                         Button {
-                            openedFile = OpenedFile(id: row.fileURL)
+                            open(row)
                         } label: {
                             recentRow(row)
                         }
@@ -81,6 +82,7 @@ public struct RecentView: View {
             .fullScreenCover(item: $openedFile) { item in
                 ReaderView(fileURL: item.id)
             }
+            .notice($notice)
         }
     }
 
@@ -160,6 +162,16 @@ public struct RecentView: View {
                 fileURL: documents.appendingPathComponent(row.relativePath)
             )
         }
+    }
+
+    /// 点开前先确认文件还在：文件已不在就直接摘掉这条记录，不再进阅读器报「无法打开」。
+    private func open(_ row: Row) {
+        guard FileManager.default.fileExists(atPath: row.fileURL.path) else {
+            removeRecent(path: row.id)
+            notice = "文件已不在，已从最近阅读移除"
+            return
+        }
+        openedFile = OpenedFile(id: row.fileURL)
     }
 
     private func removeRecent(path: String) {

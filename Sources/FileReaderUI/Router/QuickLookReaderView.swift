@@ -1,6 +1,7 @@
 #if os(iOS)
 import SwiftUI
 import QuickLook
+import SwiftData
 import FileReaderCore
 
 /// 文档 §8.1：非 PDF 文件的 P0 预览通路。
@@ -12,6 +13,7 @@ public struct QuickLookReaderView: View {
     public let fileURL: URL
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.modelContext) private var modelContext
 
     public init(fileURL: URL) {
         self.fileURL = fileURL
@@ -28,6 +30,12 @@ public struct QuickLookReaderView: View {
                         Button("关闭") { dismiss() }
                     }
                 }
+        }
+        // 只有「打开系统就能预览」的格式才记最近阅读，打不开的不留记录
+        .task {
+            let item = fileURL as NSURL
+            guard QLPreviewController.canPreview(item) else { return }
+            ReaderSessionStore(context: modelContext).markOpened(fileURL: fileURL)
         }
     }
 }

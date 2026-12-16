@@ -28,7 +28,8 @@ public struct PDFReaderView: View {
     @State private var showExitChoice = false
     @State private var showAnnotationList = false
     @State private var saveError: String?
-    @State private var crashNotice: String?
+    /// 非阻塞提示：上次未保存的批注、保存成功都走这里，不弹窗打断阅读
+    @State private var notice: String?
 
     /// 本轮改动计数：弹窗里的 N 与明细。落库的记录只是崩溃兜底，界面以这里为准。
     @State private var tally = EditTally()
@@ -179,14 +180,7 @@ public struct PDFReaderView: View {
         } message: {
             Text(saveError ?? "")
         }
-        .alert("上次未保存的批注", isPresented: Binding(
-            get: { crashNotice != nil },
-            set: { if !$0 { crashNotice = nil } }
-        )) {
-            Button("知道了", role: .cancel) { crashNotice = nil }
-        } message: {
-            Text(crashNotice ?? "")
-        }
+        .notice($notice)
         .onChange(of: settings.brightness) { _, newValue in
             brightness.apply(newValue)
         }
@@ -354,7 +348,8 @@ public struct PDFReaderView: View {
         // 只刷新页数、不动页码：打开等于把上次进度清零会让「最近阅读」丢掉位置
         store.markOpened(fileURL: fileURL, pageCount: document.pageCount)
         // 打开时消费一次：上次崩溃留下的标记只提示、不提供恢复（文档 §6.3）
-        crashNotice = store.consumeCrashNotice(for: fileURL)
+        // 打开时消费一次：上次崩溃留下的标记只提示、不恢复（文档 §6.3）
+        notice = store.consumeCrashNotice(for: fileURL)
     }
 
     private func recordProgress(pageIndex: Int, pageCount total: Int) {
@@ -379,6 +374,7 @@ public struct PDFReaderView: View {
             saveError = nil
             tally.reset()
             session?.markSaved(fileURL: fileURL)
+            notice = "批注已保存"
         } catch let error as PDFAnnotationError {
             // 写回失败时 hasUnsavedChanges 仍为 true，用户可重试或放弃
             showExitChoice = false

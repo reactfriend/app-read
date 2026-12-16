@@ -30,8 +30,9 @@ struct DirectoryView: View {
     @State private var newFolderName = ""
     @State private var openFile: LibraryStore.Item?
     @State private var alertMessage: String?
+    /// 非阻塞提示：删除、复制、改名这些「做完就算」的反馈不弹窗
+    @State private var notice: String?
 
-    @State private var pendingDelete: LibraryStore.Item?
     @State private var renameTarget: LibraryStore.Item?
     @State private var moveTarget: LibraryStore.Item?
     @State private var infoTarget: LibraryStore.Item?
@@ -109,19 +110,7 @@ struct DirectoryView: View {
         } message: {
             Text(alertMessage ?? "")
         }
-        .confirmationDialog(
-            "删除「\(pendingDelete?.name ?? "")」？",
-            isPresented: Binding(
-                get: { pendingDelete != nil },
-                set: { if !$0 { pendingDelete = nil } }
-            ),
-            titleVisibility: .visible
-        ) {
-            Button("移入回收站", role: .destructive) { performDeletePending() }
-            Button("取消", role: .cancel) { pendingDelete = nil }
-        } message: {
-            Text("会保留 30 天，可在「设置 → 回收站」恢复")
-        }
+        .notice($notice)
         .sheet(item: $renameTarget) { item in
             RenameSheet(originalName: item.name, isDirectory: item.isDirectory) { name in
                 performRename(item, to: name)
@@ -194,7 +183,7 @@ struct DirectoryView: View {
                         .contextMenu { fileMenu(file) }
                         .swipeActions(edge: .trailing) {
                             Button("删除", role: .destructive) {
-                                pendingDelete = file
+                                moveToRecycleBin(file)
                             }
                         }
                     }
@@ -217,7 +206,7 @@ struct DirectoryView: View {
         Button("导出", systemImage: "square.and.arrow.up") { sharePayload = SharePayload(url: file.url) }
         Button("信息", systemImage: "info.circle") { infoTarget = file }
         Divider()
-        Button("删除", systemImage: "trash", role: .destructive) { pendingDelete = file }
+        Button("删除", systemImage: "trash", role: .destructive) { moveToRecycleBin(file) }
     }
 
     /// 文件夹没有「复制」（文档口径：文件夹不参与复制），也没有「导出」。
@@ -227,28 +216,28 @@ struct DirectoryView: View {
         Button("移动", systemImage: "folder") { moveTarget = folder }
         Button("信息", systemImage: "info.circle") { infoTarget = folder }
         Divider()
-        Button("删除", systemImage: "trash", role: .destructive) { pendingDelete = folder }
+        Button("删除", systemImage: "trash", role: .destructive) { moveToRecycleBin(folder) }
     }
 
     // MARK: - 删除
 
-    private func performDeletePending() {
-        guard let item = pendingDelete else { return }
+    /// 删除 = 移入回收站，30 天内可恢复，所以不再加确认弹窗。
+    private func moveToRecycleBin(_ item: LibraryStore.Item) {
         let relativePath = store.relativePath(of: item)
-        pendingDelete = nil
         do {
             _ = try TrashStore(rootURL: store.rootURL).moveToTrash(
                 at: item.url,
                 isDirectory: item.isDirectory,
                 relativePath: relativePath
             )
-            // 文件系统是真相：删掉就同步清掉最近阅读与待同步标记（文档 §4.4）
+            // 文件系统是真相：移入回收站就同步清掉最近阅读与待同步标记（文档 §4.4）
             PersistenceCascade.remove(
                 relativePath: relativePath,
                 isDirectory: item.isDirectory,
                 context: modelContext
             )
             store.reload()
+            notice = "已移入回收站，30 天内可在设置里恢复"
         } catch let error as TrashError {
             alertMessage = error.message
         } catch {
@@ -262,11 +251,12 @@ struct DirectoryView: View {
         let oldPath = store.relativePath(of: item)
         do {
             let renamed = try store.rename(item, to: newName)
-            // 改名后旧路径的记录已经指不到文件，直接清掉；重新打开会补新记录
+            // 改名保留阅读记忆：把记录里的路径改成新路径，页码不动（文档 §4.4）
             let newPath = PathRelation.relativePath(of: renamed, in: store.rootURL)
             if oldPath != newPath {
-                PersistenceCascade.remove(
-                    relativePath: oldPath,
+                PersistenceCascade.rekey(
+                    from: oldPath,
+                    to: newPath,
                     isDirectory: item.isDirectory,
                     context: modelContext
                 )
@@ -286,14 +276,16 @@ struct DirectoryView: View {
             let moved = try store.move(item, into: destination)
             let newPath = PathRelation.relativePath(of: moved, in: store.rootURL)
             if oldPath != newPath {
-                PersistenceCascade.remove(
-                    relativePath: oldPath,
+                // 移动同样保留阅读记忆
+                PersistenceCascade.rekey(
+                    from: oldPath,
+                    to: newPath,
                     isDirectory: item.isDirectory,
                     context: modelContext
                 )
             }
             if moved.lastPathComponent != item.name {
-                alertMessage = "目标位置已有同名文件，已改名为「\(moved.lastPathComponent)」"
+                notice = "目标位置已有同名文件，已改名为「\(moved.lastPathComponent)」"
             }
         } catch let error as FileOperationError {
             alertMessage = error.message
@@ -305,7 +297,7 @@ struct DirectoryView: View {
     private func duplicate(_ item: LibraryStore.Item) {
         do {
             let copy = try store.duplicate(item)
-            alertMessage = "已复制为「\(copy.lastPathComponent)」"
+            notice = "已复制为「\(copy.lastPathComponent)」"
         } catch let error as FileOperationError {
             alertMessage = error.message
         } catch {

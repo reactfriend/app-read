@@ -13,6 +13,7 @@ import FileReaderCore
 public struct RootTabView: View {
 
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.scenePhase) private var scenePhase
 
     @State private var isReady = false
 
@@ -38,13 +39,23 @@ public struct RootTabView: View {
             }
         }
         .task { launch() }
+        // 长期在前台挂着也不留过期垃圾：每次回到前台再按 30 天规则清一次
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active, isReady {
+                _ = TrashStore(rootURL: documentsURL).purgeExpired()
+            }
+        }
+    }
+
+    private var documentsURL: URL {
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSTemporaryDirectory())
     }
 
     private func launch() {
         guard !isReady else { return }
 
-        let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
-            ?? URL(fileURLWithPath: NSTemporaryDirectory())
+        let documents = documentsURL
 
         // 1. 文档 §4.3：回收站惰性清理
         _ = TrashStore(rootURL: documents).purgeExpired()
