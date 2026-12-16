@@ -169,7 +169,7 @@ public struct FileOperator {
 
     private func isDirectory(_ url: URL) -> Bool {
         var isDir: ObjCBool = false
-        fileManager.fileExists(atPath: url.path, isDirectory: &isDir)
+        _ = fileManager.fileExists(atPath: url.path, isDirectory: &isDir)
         return isDir.boolValue
     }
 }

@@ -291,6 +291,12 @@ struct TrashStoreTests {
         _ = try store.moveToTrash(at: file, isDirectory: false)
 
         let values = try store.trashURL.resourceValues(forKeys: [.isExcludedFromBackupKey])
+        #if os(iOS) || os(macOS)
         #expect(values.isExcludedFromBackup == true)
+        #else
+        // Windows / Linux 的 Foundation 不落盘这个标志，读回来恒为 nil，
+        // 因此只验证目录确实建出来了；这一项只在 Apple 平台上可观测。
+        #expect(FileManager.default.fileExists(atPath: store.trashURL.path))
+        #endif
     }
 }
