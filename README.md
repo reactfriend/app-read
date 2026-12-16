@@ -8,19 +8,23 @@
 
 ```
 app-read/
-├── Package.swift            # FileReaderKit：Core / UI / CoreTests 三个 target
+├── Package.swift            # FileReaderKit：Pure / Core / UI + 两组测试 target
 ├── docs/当前需求规格.md      # 需求规格 v3.1.1（唯一权威口径）
+├── .github/workflows/tests.yml # CI：Linux 跑纯逻辑、macOS 跑完整用例
 ├── Sources/
-│   ├── FileReaderCore/      # 纯逻辑，不 import SwiftUI
+│   ├── FileReaderPure/      # 只 import Foundation，Windows / Linux 可 `swift test`
 │   │   ├── Naming/          # 名称校验、冲突落位
 │   │   ├── Limits/          # 500MB / 200 项 / 回收站 30 天
 │   │   ├── Format/          # FileRoute：按扩展名决定进哪个阅读器
 │   │   ├── Files/           # 重命名 / 移动 / 复制、路径关系、文件夹树、信息面板数据源
-│   │   ├── Models/          # PendingAnnotationSync（SwiftData）
-│   │   ├── Persistence/     # SwiftData Schema、RecentFile、级联删除与启动对账
-│   │   ├── PDF/             # PDFKit 批注控制器、三档映射、平台类型
 │   │   ├── Office/          # DOCX 单 run 文本替换（ZIP 层未接）
-│   │   └── Settings/        # 显示设置与文件级覆盖
+│   │   ├── Settings/        # 显示设置与文件级覆盖
+│   │   └── Trash/           # 回收站（manifest + 30 天）
+│   └── FileReaderCore/      # 依赖 Apple 框架：SwiftData / PDFKit
+│   │   ├── Persistence/     # SwiftData Schema、RecentFile、级联删除与启动对账
+│   │   ├── Models/          # PendingAnnotationSync（SwiftData）
+│   │   ├── PDF/             # PDFKit 批注控制器、三档映射、平台类型
+│   │   └── Exports.swift    # @_exported import FileReaderPure
 │   └── FileReaderUI/        # SwiftUI 视图
 │       ├── Design/          # Tokens（主题色、圆角、行高）、NoticeBar（非阻塞提示条）
 │       ├── State/           # LibraryStore、SettingsStore、ReaderSessionStore
@@ -28,7 +32,9 @@ app-read/
 │       ├── Reader/          # PDF 阅读器、划选工具条、批注列表、设置面板、亮度控制
 │       └── Root/ Library/ Recent/ Settings/
 │                            # Library/ 含文件夹网格、下钻、长按菜单、重命名面板、移动选择器、信息与分享
-├── Tests/FileReaderCoreTests/
+├── Tests/
+│   ├── FileReaderPureTests/ # 71 例：命名 12 / 文件操作 15 / 路由 7 / 回收站 15 / DOCX 10 / 逻辑 12
+│   └── FileReaderCoreTests/ # 22 例：SwiftData 17 / PDFKit 5
 └── App/
     ├── FileReaderApp.swift   # @main 入口，由 Xcode target 引用（不在 Package.swift 中）
     └── PrivacyInfo.xcprivacy # 隐私清单，必须加入 App target 的 Copy Bundle Resources
@@ -36,10 +42,27 @@ app-read/
 
 ## 运行方式
 
-1. macOS + Xcode 26（Swift 6.2）。先 `swift test` 跑 `FileReaderCoreTests`。
+1. macOS + Xcode 26（Swift 6.2）。先 `swift test` 跑两个测试 target。
 2. 新建 iOS App target（最低 iOS 17），把 `App/` 加入 target，链接 `FileReaderUI`。
 3. **确认 `App/PrivacyInfo.xcprivacy` 在该 target 的 Copy Bundle Resources 里**——漏了就是 ITMS-91053。
 4. 真机验证按规格 §13.4 V1–V9 逐条执行。
+
+## 测试
+
+包按依赖切成两层，测试也跟着切，目的是让不依赖 Apple 框架的那部分能离开 macOS 验证：
+
+| 层 | target | 用例 | 需要什么 |
+| --- | --- | --- | --- |
+| 纯逻辑（只 import Foundation） | `FileReaderPure` / `FileReaderPureTests` | 71 | 任意平台的 Swift 6 工具链 |
+| Apple 依赖（SwiftData / PDFKit） | `FileReaderCore` / `FileReaderCoreTests` | 22 | macOS + Xcode 16 以上 |
+
+命令：
+
+- 纯逻辑：`swift test --filter FileReaderPureTests`（在 Windows / Linux 上因 `Package.swift` 的 `#if os(macOS)`，只有这一组 target 会参与构建）。
+- 完整：`swift test`（macOS）。
+- CI：`.github/workflows/tests.yml` 两个 job，`ubuntu-latest` 跑纯逻辑、`macos-15` 跑完整用例；仓库还没有 remote，推上去才会触发。
+
+黑盒（模拟器 / 真机点按）只能在 macOS 上做：先按「运行方式」第 2 步建 iOS App target，再按 §13.4 手工执行 V1–V9；XCUITest 自动化要等这个 App target 存在之后才能加。Windows 上没有替代方案——iOS 模拟器是 macOS 组件，`docker`、WSL 都补不上 iOS SDK。
 
 ## 隐私清单
 

@@ -1,0 +1,37 @@
+name: tests
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # 纯逻辑层：只 import Foundation，任何平台都能跑，几十秒出结果
+  pure:
+    name: 纯逻辑用例（Linux）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: swift-actions/setup-swift@v2
+        with:
+          swift-version: "6.0"
+      - name: swift test（FileReaderPure）
+        run: swift test --parallel
+
+  # 完整用例：SwiftData / PDFKit / SwiftUI 需要 Apple SDK，只能跑在 macOS runner 上
+  full:
+    name: 完整用例（macOS）
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: 选用 Swift 6 工具链
+        run: |
+          sudo xcode-select -s /Applications/Xcode.app
+          swift --version
+      - name: swift test（Pure + Core）
+        run: swift test --parallel

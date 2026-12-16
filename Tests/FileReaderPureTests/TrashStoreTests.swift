@@ -1,6 +1,6 @@
 import Testing
 import Foundation
-@testable import FileReaderCore
+@testable import FileReaderPure
 
 /// 文档 §4.3：回收站行为。用临时目录跑，可在 Windows 上执行（只依赖 Foundation）。
 struct TrashStoreTests {

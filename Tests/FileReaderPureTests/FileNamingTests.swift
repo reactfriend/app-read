@@ -1,5 +1,5 @@
 import XCTest
-@testable import FileReaderCore
+@testable import FileReaderPure
 
 final class FileNamingTests: XCTestCase {
 

@@ -1,5 +1,6 @@
 import Foundation
 import SwiftData
+import FileReaderPure
 
 /// 文档 §4.4「数据一致性」：文件系统是真相，库里的记录跟着它走。
 ///

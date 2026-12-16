@@ -1,6 +1,6 @@
 import Testing
 import Foundation
-@testable import FileReaderCore
+@testable import FileReaderPure
 
 /// 文档 §3 / §8.1：文件打开路由。纯逻辑，可在 Windows 上跑。
 struct FileRouteTests {

@@ -1,4 +1,5 @@
 import Foundation
+import FileReaderPure
 
 #if canImport(PDFKit)
 import PDFKit

@@ -1,6 +1,6 @@
 import Testing
 import Foundation
-@testable import FileReaderCore
+@testable import FileReaderPure
 
 /// 文档 §4.1 / §5：重命名、移动、复制的命名与边界。
 /// 只依赖 Foundation，可在非 macOS 环境执行。
