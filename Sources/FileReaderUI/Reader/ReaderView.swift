@@ -20,6 +20,7 @@ public struct ReaderView: View {
         routed
     }
 
+    @MainActor
     @ViewBuilder
     private var routed: some View {
         switch FileRoute.resolve(for: fileURL) {
@@ -31,13 +32,46 @@ public struct ReaderView: View {
             // ZIP 先用 QuickLook 只读查看包内列表，解压能力由后续 ZipBrowserView 承担。
             QuickLookReaderView(fileURL: fileURL)
 
+        case .epub:
+            // 引擎在 iOS-only 子包里，经工厂注册进来（见 `EpubReaderFactory`）
+            if let reader = EpubReaderFactory.makeView(for: fileURL) {
+                reader
+            } else {
+                EpubEngineMissingView(fileName: fileURL.lastPathComponent)
+            }
+
         case .book:
             UnsupportedFormatView(fileName: fileURL.lastPathComponent)
         }
     }
 }
 
-/// EPUB / MOBI / AZW3：渲染引擎（Readium / Foliate-js）尚未接入，给明确提示。
+/// EPUB 引擎未注册（macOS 构建 / 子包未链接）。这不是「格式不支持」，是装配缺失，文案要区分开。
+private struct EpubEngineMissingView: View {
+
+    let fileName: String
+
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ContentUnavailableView {
+                Label("EPUB 引擎未加载", systemImage: "books.vertical")
+            } description: {
+                Text("「\(fileName)」需要 Readium 渲染，当前构建没有链接 EPUB 组件。真机与 iOS 模拟器构建会正常打开。")
+            }
+            .navigationTitle(fileName)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("返回") { dismiss() }
+                }
+            }
+        }
+    }
+}
+
+/// MOBI / AZW3 / FB2：Foliate-js 引擎尚未接入，给明确提示。
 private struct UnsupportedFormatView: View {
 
     let fileName: String

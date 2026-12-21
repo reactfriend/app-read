@@ -63,6 +63,8 @@ public enum FileItemInfoLoader {
             return quickLookDescription(for: url.pathExtension.lowercased())
         case .archive:
             return "压缩包"
+        case .epub:
+            return "EPUB 电子书"
         case .book:
             return "电子书"
         }

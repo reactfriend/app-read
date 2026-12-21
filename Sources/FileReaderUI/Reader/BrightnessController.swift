@@ -8,13 +8,15 @@ import UIKit
 ///
 /// 不用 `@MainActor` 修饰整个类型：属性初始化发生在非隔离上下文，
 /// 而 UIKit 的亮度读写又只能主线程碰，这里用 `assumeIsolated` 在调用点断言。
-final class BrightnessController {
+public final class BrightnessController {
 
     private var original: CGFloat?
     private var applied: CGFloat?
 
+    public init() {}
+
     /// 首次调用记下系统原值，之后只改不覆盖原值。
-    func apply(_ value: Double) {
+    public func apply(_ value: Double) {
         MainActor.assumeIsolated {
             let target = CGFloat(min(max(value, 0), 1))
             if original == nil { original = UIScreen.main.brightness }
@@ -25,7 +27,7 @@ final class BrightnessController {
     }
 
     /// 离开阅读器时还原。
-    func restore() {
+    public func restore() {
         MainActor.assumeIsolated {
             guard let original else { return }
             UIScreen.main.brightness = original

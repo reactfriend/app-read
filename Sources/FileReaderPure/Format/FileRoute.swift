@@ -11,7 +11,9 @@ public enum FileRoute: String, Equatable, Sendable {
     case quickLook
     /// ZIP：V1.0 先用 QuickLook 只读浏览包内列表，解压能力留给 ZipBrowserView。
     case archive
-    /// EPUB / MOBI / AZW3：渲染引擎尚未接入，给明确提示而不是「无法打开」。
+    /// EPUB：Readium swift-toolkit 渲染（文档 §9）。
+    case epub
+    /// MOBI / AZW3 / FB2：Foliate-js 引擎尚未接入，给明确提示而不是「无法打开」。
     case book
 }
 
@@ -23,7 +25,9 @@ public extension FileRoute {
         switch raw {
         case "pdf":
             return .pdf
-        case "epub", "mobi", "azw", "azw3", "fb2":
+        case "epub":
+            return .epub
+        case "mobi", "azw", "azw3", "fb2":
             return .book
         case "zip":
             return .archive

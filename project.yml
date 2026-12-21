@@ -28,6 +28,9 @@ settings:
 packages:
   FileReaderKit:
     path: .
+  # EPUB 渲染：iOS-only 子包，内部再依赖 Readium（BSD-3，只声明 iOS 15+）
+  FileReaderEPUB:
+    path: Packages/FileReaderEPUB
 
 targets:
   FileReader:
@@ -40,6 +43,8 @@ targets:
         product: FileReaderUI
       - package: FileReaderKit
         product: FileReaderCore
+      - package: FileReaderEPUB
+        product: FileReaderEPUB
     info:
       path: App/Info.plist
       properties:

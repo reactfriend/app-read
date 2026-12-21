@@ -29,6 +29,7 @@
 | B11 | 已修 | 纯层 `LibrarySelection`（集合 + 方向无关区间）与 `BatchNaming`（前缀-序号、补零、保留扩展名、避开重名）；选择模式下文件夹与文件平铺成同一列表，点选 / 滑过连续选择（6pt 阈值启动，与点按互不重复切换）；底部批量条删除/移动/复制/分享/重命名，删除与移动整批合成一条撤销 | **纯层实测 13 例**（多选 6 + 批量命名 7）；选择 UI 仅语法解析 |
 | B14 | 已修（依赖已接入） | 接入 ZIPFoundation 0.9.21（MIT；conditional 依赖只在 macOS 分支）；纯层 `ArchiveExtraction`负责落点目录命名、`__MACOSX`/资源叉过滤、zip-slip 校验、失败清理范围与文案；Core `ArchiveService.unzip` 走 `Progress` 可取消，失败/取消只回收本次新建目录；文件长按菜单按路由出现「解压到当前文件夹」，解压中显示进度浮层与取消 | **纯层实测 8 例**；`ZIPFoundation` 编译与真实解包**未验证**（Windows 无法编译该依赖），仅 `swift package dump-package` 与语法解析通过 |
 | B15 | 已修 | 纯层 `InboxIntake`（`收件箱` 幂等创建、同名占位拒建、逐项收件、重名递增、批内同名递增、超 500MB/文件夹/来源丢失拒收、来源已在收件箱则跳过、批上限 200）；UI `InboxStore` 承接 `onOpenURL`（后台复制 + 安全作用域覆盖全周期）并写 `收件箱`，根页收到后刷新与提示条；启动序列按 §4.4 加「确保收件箱存在」；`project.yml` 补齐文档类型与 `LSSupportsOpeningDocumentsInPlace` | **纯层实测 14 例 + harness 8 项**；`onOpenURL` 实际投递链条**未验证**（需 iOS 真机/模拟器） |
+| B18（EPUB 部分） | 已修（引擎未实机验证） | `FileRoute` 拆出 `.epub`；新增 iOS-only 子包 `Packages/FileReaderEPUB`（Readium 3.11.1，BSD-3），经 `EpubReaderFactory` 注册进 `ReaderView`，未注册时给「引擎未加载」而不是崩；纯层 `EpubLocation` 管续读校验（JSON 带 `href`、≤8KB、坏数据退回比例）、`EpubStyle` 管五主题/字号/边距 → `EPUBPreferences`；`RecentFile` 增 `epubLocatorJSON`/`totalProgression`，「最近阅读」按百分比显示；顶栏含目录（`manifest.tableOfContents` 两层）；`ReaderSettingsPanel` 升为公共组件，EPUB 复用并多一行字体 | **纯层实测 11 例 + harness 11 项**；Readium 只支持 iOS，本机**无法编译**，子包与 Xcode 工程仅语法解析 |
 
 收件箱的四条口径（写进文档，不是遗漏）：
 
@@ -169,12 +170,13 @@
 
 ## C. 格式与阅读体验（P2）
 
-### B18 EPUB / MOBI / AZW3 能导入但打不开
+### B18 EPUB 能导入但打不开（EPUB 已修，Kindle 未修）
 
-- 位置：`Sources/FileReaderPure/Format/FileRoute.swift`、`UnsupportedFormatView`
-- 事实：导入用 `.item` 放行，路由把这三类都判为不支持，落到「暂不支持」页。
-- 后果：用户能把电子书拖进来，却在书库里点不开，且没有任何导入前的拦截提示。
-- 修法：短期在导入后立刻提示「该格式暂不支持阅读，仅可预览/分享」；长期按规格 §9 接 EPUB 渲染。
+- 位置：`Sources/FileReaderPure/Format/FileRoute.swift`、`Packages/FileReaderEPUB/`
+- 事实（修前）：导入用 `.item` 放行，路由把 EPUB 与 MOBI/AZW3/FB2 一起判为 `.book`，点开落到「暂不支持」页。
+- 已修（EPUB）：`FileRoute` 拆出 `.epub`；新增 iOS-only 子包 `FileReaderEPUB`，用 **Readium swift-toolkit 3.11.1**（BSD-3）渲染正文，经 `EpubReaderFactory` 注册点接进 `ReaderView`。续读位置存 Readium `Locator` JSON + 整本书比例（纯层 `EpubLocation` 校验：JSON 必须带非空 `href`、≤8KB，坏数据退回比例）；阅读设置的五个主题 / 字号 / 字体 / 页边距映射到 `EPUBPreferences`（纯层 `EpubStyle` 单测）；顶栏给返回 / 标题 / 进度 / 目录 / 设置，目录取 `publication.manifest.tableOfContents`（含子章节，两层）。
+- 未修（Kindle）：MOBI / AZW / AZW3 / FB2 仍归 `.book`，规格 §9 的 Foliate-js + WKWebView 未接。
+- 未验证：Readium 只声明 iOS，本机（Windows，无 iOS SDK）无法编译该子包，只做了 `swiftc -parse` 语法解析与纯层单测 / harness 实测。首次在 Mac 上需跑 `xcodegen generate` + 模拟器构建确认。
 
 ### B19 TXT 只走 QuickLook，没有阅读体验
 
@@ -238,4 +240,5 @@
 | B01、B02、B23 | 纯逻辑层，临时目录写 XCTest 即可，`pwsh -File scripts/test-pure.ps1` 能跑 |
 | B04、B08、B13 | 需要先把级联/键映射逻辑从 UI 下沉到 `FileReaderPure` 或 Core，才能脱离 iOS 测 |
 | B15 | 纯层 `InboxIntake` 可本机实测（14 例 + harness 8 项）；`onOpenURL` 实际投递必须真机/模拟器 |
+| B18（EPUB） | 纯层 `EpubLocation` / `EpubStyle` 本机实测（11 例 + harness 11 项）；**Readium 渲染必须 macOS + 模拟器**，本机只能语法解析 |
 | B03、B05、B06、B07、B17、B21、B22 | 必须真机或模拟器（PDFKit / SwiftUI 行为），本机只能做到「代码级判定」 |

@@ -418,7 +418,8 @@ public final class LibraryStore: @unchecked Sendable {
             #else
             return nil
             #endif
-        case .archive, .book:
+        case .archive, .book, .epub:
+            // EPUB 正文在 zip 里，取文本要走引擎；全局搜索先只按文件名参与（全文检索列 P1）
             return nil
         case .quickLook:
             guard Self.plainTextExtensions.contains(url.pathExtension.lowercased()) else { return nil }

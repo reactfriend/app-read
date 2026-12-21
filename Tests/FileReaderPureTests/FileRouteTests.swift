@@ -26,8 +26,9 @@ struct FileRouteTests {
         #expect(route("md") == .quickLook)
     }
 
-    @Test func booksAreUnsupported() {
-        for ext in ["epub", "mobi", "azw", "azw3", "fb2"] {
+    @Test func kindleFormatsAreUnsupported() {
+        // EPUB 已接 Readium（见 EpubRouteTests）；Kindle 三种等 Foliate-js
+        for ext in ["mobi", "azw", "azw3", "fb2"] {
             #expect(route(ext) == .book, "\(ext) 应进未支持提示")
         }
     }

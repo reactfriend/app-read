@@ -4,13 +4,29 @@ import FileReaderCore
 
 /// 阅读器内的文件级显示设置（文档 §10）。
 ///
-/// PDF 只认主题、翻页、亮度；字号 / 字体 / 页边距是文本格式参数，接 TextKit 阅读器时复用本面板。
+/// PDF 只认主题、翻页、亮度；字号 / 字体 / 页边距是流式排版参数，
+/// EPUB 复用同一份面板（`showsFontFamily: true` + 自己的说明文字），不另建一套控件。
 /// 按 v3.1.1：行距、段距不出现在界面上。
-struct ReaderSettingsPanel: View {
+public struct ReaderSettingsPanel: View {
 
     @Binding var settings: ReaderSettings
 
-    var body: some View {
+    /// 面板底部的格式说明。PDF 与 EPUB 的生效范围不同，由调用方给文案。
+    private let formatNote: String
+    /// 字体族只对流式排版有意义，PDF 不显示这一行。
+    private let showsFontFamily: Bool
+
+    public init(
+        settings: Binding<ReaderSettings>,
+        showsFontFamily: Bool = false,
+        formatNote: String = "PDF 为固定版式：主题与翻页即时生效，字号与页边距只影响文本类格式。"
+    ) {
+        self._settings = settings
+        self.showsFontFamily = showsFontFamily
+        self.formatNote = formatNote
+    }
+
+    public var body: some View {
         VStack(alignment: .leading, spacing: 24) {
             row("字号") {
                 Slider(
@@ -31,8 +47,22 @@ struct ReaderSettingsPanel: View {
                     .frame(minWidth: 28, alignment: .trailing)
             }
 
-            row("主题") {
-                HStack(spacing: 6) {
+            if showsFontFamily {
+                row("字体") {
+                    Picker("字体", selection: Binding(
+                        get: { settings.fontFamily },
+                        set: { settings = settings.setting(fontFamily: $0) }
+                    )) {
+                        ForEach(ReaderFontFamily.allCases, id: \.self) { item in
+                            Text(item.title).tag(item)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                }
+            }
+
+            row("主题") {                HStack(spacing: 6) {
                     ForEach(ReaderTheme.allCases, id: \.self) { item in
                         Button {
                             settings = settings.setting(theme: item)
@@ -103,8 +133,8 @@ struct ReaderSettingsPanel: View {
                     .foregroundStyle(.secondary)
             }
 
-            // 诚实标注：PDF 的页面内容是固定版式，字号/页边距改了也不会重排
-            Text("PDF 为固定版式：主题与翻页即时生效，字号与页边距只影响文本类格式。")
+            // 诚实标注：哪些设置在这个格式上真的生效
+            Text(formatNote)
                 .font(Tokens.textStyle(.footnote))
                 .foregroundStyle(.secondary)
 

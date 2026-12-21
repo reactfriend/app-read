@@ -19,6 +19,7 @@ app-read/
 │   │   ├── Files/           # 重命名 / 移动 / 复制、路径关系、文件夹树、信息面板数据源
 │   │   ├── Inbox/           # 收件箱：确保存在、逐项收件、重名递增、超限拒收
 │   │   ├── Office/          # DOCX 单 run 文本替换（ZIP 层未接）
+│   │   ├── Reading/         # EPUB 续读位置校验、阅读设置 → 渲染参数
 │   │   ├── Settings/        # 显示设置与文件级覆盖
 │   │   └── Trash/           # 回收站（manifest + 30 天）
 │   └── FileReaderCore/      # 依赖 Apple 框架：SwiftData / PDFKit
@@ -34,8 +35,12 @@ app-read/
 │       └── Root/ Library/ Recent/ Settings/
 │                            # Library/ 含文件夹网格、下钻、长按菜单、重命名面板、移动选择器、信息与分享
 ├── Tests/
-│   ├── FileReaderPureTests/ # 144 例：命名 12 / 文件操作 15 / 路由 7 / 回收站 19 / 收件箱 14 / DOCX 10 / 逻辑 12 / 设置键 7 / 排序 6 / 撤销 6 / 搜索 11 / 根目录 4 / 多选 6 / 批量命名 7 / 解压 8
+│   ├── FileReaderPureTests/ # 155 例：命名 12 / 文件操作 15 / 路由 7 / 回收站 19 / 收件箱 14 / DOCX 10 / 逻辑 12 / 设置键 7 / 排序 6 / 撤销 6 / 搜索 11 / 根目录 4 / 多选 6 / 批量命名 7 / 解压 8 / EPUB 位置与样式 11
 │   └── FileReaderCoreTests/ # 22 例：SwiftData 17 / PDFKit 5
+├── Packages/
+│   └── FileReaderEPUB/      # iOS-only 子包：Readium 渲染 EPUB（根包不能加，Readium 只声明 iOS）
+│       ├── Package.swift    # platforms: [.iOS(.v17)]，依赖 Readium 3.11.1 + 根包
+│       └── Sources/FileReaderEPUB/ # 打开 Publication、EPUBPreferences 映射、导航器包装、阅读页、注册入口
 └── App/
     ├── FileReaderApp.swift   # @main 入口，由 Xcode target 引用（不在 Package.swift 中）
     └── PrivacyInfo.xcprivacy # 隐私清单，必须加入 App target 的 Copy Bundle Resources
@@ -45,14 +50,14 @@ app-read/
 
 **本地能跑的部分（Windows 也能跑，已实测）**
 
-- 单元：`pwsh -NoProfile -File scripts/test-pure.ps1`（144 例）
-- 端到端：`pwsh -NoProfile -File scripts/run-harness.ps1`（58 项检查，真实文件系统上跑完导入→改名→移动→回收站→搜索→批量→撤销→收件箱，退出码可直接当冒烟门槛）
+- 单元：`pwsh -NoProfile -File scripts/test-pure.ps1`（155 例）
+- 端到端：`pwsh -NoProfile -File scripts/run-harness.ps1`（69 项检查，真实文件系统上跑完导入→改名→移动→回收站→搜索→批量→撤销→收件箱→EPUB 续读，退出码可直接当冒烟门槛）
 - 这两个都只覆盖 `FileReaderPure`；SwiftUI / PDFKit 不在 Windows 的可执行范围内。
 
 **完整 App（需要 macOS + Xcode 26 / Swift 6.2）**
 
 1. `swift test` 跑两个测试 target（Pure + Core）。
-2. 生成工程：`xcodegen generate`（`project.yml` 已写好 App target、文档类型与 `Info.plist`），或手工新建 iOS App target（最低 iOS 17）后把 `App/` 加入并链接 `FileReaderUI`。
+2. 生成工程：`xcodegen generate`（`project.yml` 已写好 App target、文档类型、`Info.plist`，并链接 iOS-only 子包 `Packages/FileReaderEPUB`），或手工新建 iOS App target（最低 iOS 17）后把 `App/` 加入并链接 `FileReaderUI`、`FileReaderEPUB`。
 3. **确认 `App/PrivacyInfo.xcprivacy` 在 Copy Bundle Resources 里**——漏了就是 ITMS-91053。
 4. 真机验证按规格 §13.4 V1–V9 逐条执行。
 
@@ -64,8 +69,9 @@ app-read/
 
 | 层 | target | 用例 | 需要什么 |
 | --- | --- | --- | --- |
-| 纯逻辑（只 import Foundation） | `FileReaderPure` / `FileReaderPureTests` | 144 | 任意平台的 Swift 6 工具链 |
+| 纯逻辑（只 import Foundation） | `FileReaderPure` / `FileReaderPureTests` | 155 | 任意平台的 Swift 6 工具链 |
 | Apple 依赖（SwiftData / PDFKit） | `FileReaderCore` / `FileReaderCoreTests` | 22 | macOS + Xcode 16 以上 |
+| EPUB 渲染（Readium，只支持 iOS） | `FileReaderEPUB`（`Packages/FileReaderEPUB`） | 无单测 | macOS + Xcode 16 以上 + 模拟器；Windows 只能 `swiftc -parse` |
 
 命令：
 
@@ -81,7 +87,7 @@ app-read/
 
 三件齐全后执行 `pwsh -File scripts/test-pure.ps1`，脚本会自己找 Swift、设好 `SDKROOT`、导入 `vcvars64.bat` 的 MSVC 环境再跑测试。
 
-已实测（Windows 11 + Swift 6.1 + MSVC 14.44）：`swift test` 编译零警告、纯逻辑层 **144 例全通过**（XCTest 84 + swift-testing 60），耗时约 0.15 秒。`FileReaderCoreTests` 的 22 例依赖 SwiftData / PDFKit，仍只能在 macOS 上跑。
+已实测（Windows 11 + Swift 6.1 + MSVC 14.44）：`swift test` 编译零警告、纯逻辑层 **155 例全通过**（XCTest 84 + swift-testing 71），耗时约 0.35 秒；harness **69 项全通过**。`FileReaderCoreTests` 的 22 例依赖 SwiftData / PDFKit，仍只能在 macOS 上跑；`FileReaderEPUB` 依赖 Readium（iOS-only），Windows 上连编译都进不去。
 
 黑盒（模拟器 / 真机点按）只能在 macOS 上做：先按「运行方式」第 2 步建 iOS App target，再按 §13.4 手工执行 V1–V9；XCUITest 自动化要等这个 App target 存在之后才能加。Windows 上没有替代方案——iOS 模拟器是 macOS 组件，`docker`、WSL 都补不上 iOS SDK。
 
@@ -135,6 +141,8 @@ app-read/
 ## 依赖状态
 
 - 已接入 **ZIPFoundation 0.9.21**（MIT，平台声明 iOS 12 / macOS 10.13，三项准入证据齐全，规格 §12 已核准）。依赖只登记在 `Package.swift` 的 `#if os(macOS)` 分支里：Windows / Linux 的包图里没有它，纯逻辑层 `swift test` 既不拉取也不编译第三方源码。
+- 已接入 **Readium swift-toolkit 3.11.1**（BSD-3，最新 stable；4.0.0 只有 alpha）。它的 `Package.swift` 只声明 `platforms: [.iOS("15.0")]`，**没有 macOS**，因此不能进根包——否则 macOS 上的 `swift test` 会整包解析失败。落地方式是 iOS-only 子包 `Packages/FileReaderEPUB`（`platforms: [.iOS(.v17)]`）+ UI 层工厂注册（`EpubReaderFactory`）：`FileReaderUI` 不认识 Readium，App 启动时把渲染入口注册进来，未注册时 `ReaderView` 给「引擎未加载」提示页而不是崩。
+  - 未验证：该子包在本机（Windows，无 iOS SDK）只过了 `swiftc -parse`；Readium 编译、`EPUBNavigatorViewController` 实际渲染、`xcodegen generate` 后的包解析都要在 Mac 上首次确认。若 Xcode 报同一路径的重复包引用，把 App target 对 `FileReaderKit` 的直接依赖去掉（它会经 `FileReaderEPUB` 传递）。
 - **SwiftSheets**（XLSX 值编辑）仍未接入：等 XLSX 编辑进排期时再按同一准入规则登记。
 - `DocxLiteralEditor` 通过 `DocxArchiveIO` 协议留出口；目前未注入 ZIP 实现时使用 `UnavailableDocxArchiveIO`，调用即抛 `archiveBackendUnavailable`。接入 ZIPFoundation 后这个出口可以直接换成真实现。
 

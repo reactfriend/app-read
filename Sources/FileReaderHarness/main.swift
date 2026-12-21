@@ -251,7 +251,8 @@ harness.check("撤空后不再有可撤", stack.isEmpty)
 harness.scenario("格式路由与 ZIP 安全（§5 / §8.1）")
 harness.equal("PDF 走 PDFKit", FileRoute.resolve(pathExtension: "PDF"), .pdf)
 harness.equal("ZIP 走压缩包", FileRoute.resolve(pathExtension: "zip"), .archive)
-harness.equal("EPUB 走电子书提示", FileRoute.resolve(pathExtension: "epub"), .book)
+harness.equal("EPUB 走 Readium", FileRoute.resolve(pathExtension: "epub"), .epub)
+harness.equal("Kindle 格式仍走未支持提示", FileRoute.resolve(pathExtension: "azw3"), .book)
 harness.equal("未知扩展名走 QuickLook", FileRoute.resolve(pathExtension: "xyz"), .quickLook)
 harness.equal(
     "解压目录重名走「名称 1」",
@@ -292,6 +293,34 @@ harness.equal(
     try fileManager.contentsOfDirectory(atPath: intake.inboxURL.path).count,
     2
 )
+
+// MARK: - 11. EPUB 续读与样式（§9 / §10）
+
+harness.scenario("EPUB 续读与样式（§9 / §10）")
+let epubJSON = #"{"href":"/OEBPS/ch2.xhtml","type":"application/xhtml+xml","locations":{"totalProgression":0.4}}"#
+let locatorLocation = EpubLocation(locatorJSON: epubJSON, totalProgression: 0.4)
+harness.equal("有效 locator 原样保留", locatorLocation?.locatorJSON, epubJSON)
+harness.equal("百分比文案", locatorLocation?.percentText, "40%")
+
+let brokenJSON = EpubLocation(locatorJSON: "{oops", totalProgression: 0.25)
+harness.check("坏 JSON 退回比例", brokenJSON?.locatorJSON == nil)
+harness.equal("坏 JSON 仍能报进度", brokenJSON?.percentText, "25%")
+harness.check("两份都不可用返回 nil", EpubLocation(locatorJSON: " ", totalProgression: .nan) == nil)
+
+let clamped = EpubLocation(totalProgression: 1.4)
+harness.equal("比例收敛到 1", clamped.totalProgression, 1)
+harness.check("开头判定", EpubLocation(totalProgression: 0).isAtStart)
+harness.equal(
+    "五套主题映射到三种引擎主题",
+    Set(ReaderTheme.allCases.map { EpubStyle.resolved(for: ReaderSettings(theme: $0)).themeName }),
+    ["light", "dark", "sepia"]
+)
+harness.check(
+    "窄边距 < 常规 < 宽边距",
+    EpubStyle.marginFactor(for: .narrow) < EpubStyle.marginFactor(for: .standard)
+        && EpubStyle.marginFactor(for: .standard) < EpubStyle.marginFactor(for: .wide)
+)
+harness.equal("字号透传", EpubStyle.resolved(for: ReaderSettings(fontSize: 24)).fontSize, 24)
 
 // MARK: - 收尾
 

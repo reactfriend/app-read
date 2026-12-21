@@ -78,6 +78,50 @@ public final class ReaderSessionStore {
         save()
     }
 
+    // MARK: - EPUB 续读
+
+    /// 打开 EPUB 时调用：只刷「什么时候读的」，位置在 `updateProgress` 里写，
+    /// 免得「刚打开就从头覆盖上次位置」。
+    public func markOpened(fileURL: URL, epubLocation: EpubLocation) {
+        let path = relativePath(of: fileURL)
+        guard !path.isEmpty else { return }
+
+        let row = recentOrCreate(path: path, displayName: fileURL.lastPathComponent)
+        row.displayName = fileURL.lastPathComponent
+        row.byteSize = byteSize(of: fileURL)
+        row.lastOpenedAt = Date()
+        // 首次打开（还没有记录位置）时把起点写进去，让「最近阅读」立刻有进度可显示
+        if row.totalProgression == nil {
+            row.epubLocatorJSON = epubLocation.locatorJSON
+            row.totalProgression = epubLocation.totalProgression
+        }
+
+        trimRecents()
+        save()
+    }
+
+    /// 上次读到哪（文档 §5）：精确位置坏了也有比例，两份都不可用返回 nil。
+    public func epubLocation(for fileURL: URL) -> EpubLocation? {
+        let path = relativePath(of: fileURL)
+        guard !path.isEmpty, let row = recent(path) else { return nil }
+        return EpubLocation(locatorJSON: row.epubLocatorJSON, totalProgression: row.totalProgression)
+    }
+
+    /// 翻章 / 滚动停顿后调用。
+    ///
+    /// 这里不拦「往回写」：用户主动翻回开头就是要把进度放到开头。
+    /// 引擎渲染初期那几次「资源起点」回调由 EPUB 视图在恢复位置完成前忽略，不在这里猜。
+    public func updateProgress(fileURL: URL, epubLocation: EpubLocation) {
+        let path = relativePath(of: fileURL)
+        guard !path.isEmpty else { return }
+
+        let row = recentOrCreate(path: path, displayName: fileURL.lastPathComponent)
+        row.epubLocatorJSON = epubLocation.locatorJSON
+        row.totalProgression = epubLocation.totalProgression
+        row.lastOpenedAt = Date()
+        save()
+    }
+
     // MARK: - 待同步标记
 
     public func recordEdit(fileURL: URL, added: Int = 0, updated: Int = 0, deleted: Int = 0) {

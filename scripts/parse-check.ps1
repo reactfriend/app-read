@@ -46,7 +46,7 @@ $env:SDKROOT = $sdk
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $targets = if ($args.Count -gt 0) { $args } else {
-    @('Sources', 'Tests\FileReaderPureTests', 'Tests\FileReaderCoreTests')
+    @('Sources', 'Tests\FileReaderPureTests', 'Tests\FileReaderCoreTests', 'Packages\FileReaderEPUB\Sources')
 }
 
 $failed = 0

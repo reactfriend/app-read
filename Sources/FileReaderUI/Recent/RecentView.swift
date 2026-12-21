@@ -127,7 +127,10 @@ public struct RecentView: View {
 
     private func subtitle(for row: Row) -> String {
         if row.hasProgress {
-            return "\(row.pageDescription) · \(row.progressDescription)"
+            // EPUB 没有页码，`pageDescription` 为空，只显示百分比，不留出「 · 42%」
+            return row.pageDescription.isEmpty
+                ? row.progressDescription
+                : "\(row.pageDescription) · \(row.progressDescription)"
         }
         return "上次打开 \(row.lastOpenedAt.formatted(date: .abbreviated, time: .shortened))"
     }
@@ -136,6 +139,7 @@ public struct RecentView: View {
         switch FileRoute.resolve(for: URL(fileURLWithPath: name)) {
         case .pdf: return "doc.richtext"
         case .archive: return "doc.zipper"
+        case .epub: return "book"
         case .book: return "book.closed"
         case .quickLook: return "doc.text"
         }
