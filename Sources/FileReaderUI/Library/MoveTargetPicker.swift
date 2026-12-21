@@ -8,13 +8,40 @@ import FileReaderCore
 struct MoveTargetPicker: View {
 
     let libraryRoot: URL
-    let movingURL: URL
+    /// 正在移动的项：多选批量移动时会有多个，全部要从候选里剔掉（含各自子孙）
+    let movingURLs: [URL]
     let currentDirectory: URL
 
     let onSelect: (URL) -> Void
 
     @Environment(\.dismiss) private var dismiss
     @State private var nodes: [FolderNode] = []
+
+    init(
+        libraryRoot: URL,
+        movingURLs: [URL],
+        currentDirectory: URL,
+        onSelect: @escaping (URL) -> Void
+    ) {
+        self.libraryRoot = libraryRoot
+        self.movingURLs = movingURLs
+        self.currentDirectory = currentDirectory
+        self.onSelect = onSelect
+    }
+
+    init(
+        libraryRoot: URL,
+        movingURL: URL,
+        currentDirectory: URL,
+        onSelect: @escaping (URL) -> Void
+    ) {
+        self.init(
+            libraryRoot: libraryRoot,
+            movingURLs: [movingURL],
+            currentDirectory: currentDirectory,
+            onSelect: onSelect
+        )
+    }
 
     var body: some View {
         NavigationStack {
@@ -41,7 +68,7 @@ struct MoveTargetPicker: View {
                 }
             }
             .task {
-                nodes = FolderIndex.folders(in: libraryRoot, excluding: [movingURL])
+                nodes = FolderIndex.folders(in: libraryRoot, excluding: movingURLs)
             }
         }
     }

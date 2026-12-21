@@ -53,11 +53,14 @@ public enum ImportLimits {
     }
 }
 
-public enum ImportLimitViolation: Error, Equatable, Sendable {
+public enum ImportLimitViolation: Error, LocalizedError, Equatable, Sendable {
     case fileTooLarge(bytes: Int64, limit: Int64)
     case batchTooLarge(count: Int, limit: Int)
     case insufficientSpace(required: Int64, available: Int64)
     case rootTooFull(existing: Int, adding: Int, limit: Int)
+
+    /// 让 `catch` 后直接展示文案的场景（新建文件夹抛限流）拿到同一句话
+    public var errorDescription: String? { message }
 
     public var message: String {
         switch self {
