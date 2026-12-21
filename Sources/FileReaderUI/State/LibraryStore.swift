@@ -71,6 +71,13 @@ public final class LibraryStore: @unchecked Sendable {
     public var folders: [Item] { items.filter(\.isDirectory) }
     public var files: [Item] { items.filter { !$0.isDirectory } }
 
+    /// 根目录 30 项上限只算**用户自己的项**：收件箱是系统建的容器，
+    /// 占一屏位置但不该挤掉用户本来能放的 30 项（文档 §5）。
+    private var countedRootItems: Int {
+        guard isRootDirectory else { return items.count }
+        return items.filter { $0.name != InboxIntake.inboxName }.count
+    }
+
     /// 相对文件库根的路径，如 `报告/年报.pdf`；回收站与信息面板共用。
     public func relativePath(of item: Item) -> String {
         PathRelation.relativePath(of: item.url, in: rootURL)
@@ -185,7 +192,7 @@ public final class LibraryStore: @unchecked Sendable {
                 ? Set(conflictingNames(for: urls).map { $0.lowercased() }).count
                 : 0
             let adding = max(0, urls.count - replaceable)
-            if let violation = ImportLimits.validateRootItems(existing: items.count, adding: adding) {
+            if let violation = ImportLimits.validateRootItems(existing: countedRootItems, adding: adding) {
                 errorMessage = violation.message
                 return
             }
@@ -317,7 +324,7 @@ public final class LibraryStore: @unchecked Sendable {
     @discardableResult
     public func createFolder(named rawName: String) throws -> Item {
         if isRootDirectory,
-           let violation = ImportLimits.validateRootItems(existing: items.count, adding: 1) {
+           let violation = ImportLimits.validateRootItems(existing: countedRootItems, adding: 1) {
             throw violation
         }
         let name = try FileNaming.validateUserInput(rawName)

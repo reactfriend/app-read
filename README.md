@@ -1,4 +1,4 @@
-# 阅读 App · iOS 原生工程（SwiftPM）
+﻿# 阅读 App · iOS 原生工程（SwiftPM）
 
 项目目录：`C:\work-user\work\app-read`。依据 `docs/当前需求规格.md` **v3.1.1** 重建。
 当前开发机为 Windows，`swift` / `xcodebuild` 均不存在，
@@ -17,6 +17,7 @@ app-read/
 │   │   ├── Limits/          # 500MB / 200 项 / 回收站 30 天
 │   │   ├── Format/          # FileRoute：按扩展名决定进哪个阅读器
 │   │   ├── Files/           # 重命名 / 移动 / 复制、路径关系、文件夹树、信息面板数据源
+│   │   ├── Inbox/           # 收件箱：确保存在、逐项收件、重名递增、超限拒收
 │   │   ├── Office/          # DOCX 单 run 文本替换（ZIP 层未接）
 │   │   ├── Settings/        # 显示设置与文件级覆盖
 │   │   └── Trash/           # 回收站（manifest + 30 天）
@@ -27,13 +28,13 @@ app-read/
 │   │   └── Exports.swift    # @_exported import FileReaderPure
 │   └── FileReaderUI/        # SwiftUI 视图
 │       ├── Design/          # Tokens（主题色、圆角、行高）、NoticeBar（非阻塞提示条）
-│       ├── State/           # LibraryStore、SettingsStore、ReaderSessionStore
+│       ├── State/           # LibraryStore、SettingsStore、ReaderSessionStore、InboxStore（收件箱）
 │       ├── Router/          # ReaderView 容器、QuickLook 预览
 │       ├── Reader/          # PDF 阅读器、划选工具条、批注列表、设置面板、亮度控制
 │       └── Root/ Library/ Recent/ Settings/
 │                            # Library/ 含文件夹网格、下钻、长按菜单、重命名面板、移动选择器、信息与分享
 ├── Tests/
-│   ├── FileReaderPureTests/ # 130 例：命名 12 / 文件操作 15 / 路由 7 / 回收站 19 / DOCX 10 / 逻辑 12 / 设置键 7 / 排序 6 / 撤销 6 / 搜索 11 / 根目录 4 / 多选 6 / 批量命名 7 / 解压 8
+│   ├── FileReaderPureTests/ # 144 例：命名 12 / 文件操作 15 / 路由 7 / 回收站 19 / 收件箱 14 / DOCX 10 / 逻辑 12 / 设置键 7 / 排序 6 / 撤销 6 / 搜索 11 / 根目录 4 / 多选 6 / 批量命名 7 / 解压 8
 │   └── FileReaderCoreTests/ # 22 例：SwiftData 17 / PDFKit 5
 └── App/
     ├── FileReaderApp.swift   # @main 入口，由 Xcode target 引用（不在 Package.swift 中）
@@ -44,8 +45,8 @@ app-read/
 
 **本地能跑的部分（Windows 也能跑，已实测）**
 
-- 单元：`pwsh -NoProfile -File scripts/test-pure.ps1`（130 例）
-- 端到端：`pwsh -NoProfile -File scripts/run-harness.ps1`（50 项检查，真实文件系统上跑完导入→改名→移动→回收站→搜索→批量→撤销，退出码可直接当冒烟门槛）
+- 单元：`pwsh -NoProfile -File scripts/test-pure.ps1`（144 例）
+- 端到端：`pwsh -NoProfile -File scripts/run-harness.ps1`（58 项检查，真实文件系统上跑完导入→改名→移动→回收站→搜索→批量→撤销→收件箱，退出码可直接当冒烟门槛）
 - 这两个都只覆盖 `FileReaderPure`；SwiftUI / PDFKit 不在 Windows 的可执行范围内。
 
 **完整 App（需要 macOS + Xcode 26 / Swift 6.2）**
@@ -63,7 +64,7 @@ app-read/
 
 | 层 | target | 用例 | 需要什么 |
 | --- | --- | --- | --- |
-| 纯逻辑（只 import Foundation） | `FileReaderPure` / `FileReaderPureTests` | 130 | 任意平台的 Swift 6 工具链 |
+| 纯逻辑（只 import Foundation） | `FileReaderPure` / `FileReaderPureTests` | 144 | 任意平台的 Swift 6 工具链 |
 | Apple 依赖（SwiftData / PDFKit） | `FileReaderCore` / `FileReaderCoreTests` | 22 | macOS + Xcode 16 以上 |
 
 命令：
@@ -80,7 +81,7 @@ app-read/
 
 三件齐全后执行 `pwsh -File scripts/test-pure.ps1`，脚本会自己找 Swift、设好 `SDKROOT`、导入 `vcvars64.bat` 的 MSVC 环境再跑测试。
 
-已实测（Windows 11 + Swift 6.1 + MSVC 14.44）：`swift test` 编译零警告、纯逻辑层 **130 例全通过**（XCTest 70 + swift-testing 60），耗时约 0.15 秒。`FileReaderCoreTests` 的 22 例依赖 SwiftData / PDFKit，仍只能在 macOS 上跑。
+已实测（Windows 11 + Swift 6.1 + MSVC 14.44）：`swift test` 编译零警告、纯逻辑层 **144 例全通过**（XCTest 84 + swift-testing 60），耗时约 0.15 秒。`FileReaderCoreTests` 的 22 例依赖 SwiftData / PDFKit，仍只能在 macOS 上跑。
 
 黑盒（模拟器 / 真机点按）只能在 macOS 上做：先按「运行方式」第 2 步建 iOS App target，再按 §13.4 手工执行 V1–V9；XCUITest 自动化要等这个 App target 存在之后才能加。Windows 上没有替代方案——iOS 模拟器是 macOS 组件，`docker`、WSL 都补不上 iOS SDK。
 

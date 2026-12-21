@@ -28,6 +28,14 @@
 | B16 | 已修 | `ImportLimits.rootMaxItems = 30` + `validateRootItems`；根目录导入（替换同名不占额度）与新建文件夹都先校验，超限提示「请先新建文件夹把文件归档」 | **纯层实测 4 例**；UI 侧接线仅语法解析 |
 | B11 | 已修 | 纯层 `LibrarySelection`（集合 + 方向无关区间）与 `BatchNaming`（前缀-序号、补零、保留扩展名、避开重名）；选择模式下文件夹与文件平铺成同一列表，点选 / 滑过连续选择（6pt 阈值启动，与点按互不重复切换）；底部批量条删除/移动/复制/分享/重命名，删除与移动整批合成一条撤销 | **纯层实测 13 例**（多选 6 + 批量命名 7）；选择 UI 仅语法解析 |
 | B14 | 已修（依赖已接入） | 接入 ZIPFoundation 0.9.21（MIT；conditional 依赖只在 macOS 分支）；纯层 `ArchiveExtraction`负责落点目录命名、`__MACOSX`/资源叉过滤、zip-slip 校验、失败清理范围与文案；Core `ArchiveService.unzip` 走 `Progress` 可取消，失败/取消只回收本次新建目录；文件长按菜单按路由出现「解压到当前文件夹」，解压中显示进度浮层与取消 | **纯层实测 8 例**；`ZIPFoundation` 编译与真实解包**未验证**（Windows 无法编译该依赖），仅 `swift package dump-package` 与语法解析通过 |
+| B15 | 已修 | 纯层 `InboxIntake`（`收件箱` 幂等创建、同名占位拒建、逐项收件、重名递增、批内同名递增、超 500MB/文件夹/来源丢失拒收、来源已在收件箱则跳过、批上限 200）；UI `InboxStore` 承接 `onOpenURL`（后台复制 + 安全作用域覆盖全周期）并写 `收件箱`，根页收到后刷新与提示条；启动序列按 §4.4 加「确保收件箱存在」；`project.yml` 补齐文档类型与 `LSSupportsOpeningDocumentsInPlace` | **纯层实测 14 例 + harness 8 项**；`onOpenURL` 实际投递链条**未验证**（需 iOS 真机/模拟器） |
+
+收件箱的四条口径（写进文档，不是遗漏）：
+
+- **收件箱是系统容器，不占用户的 30 项额度**：根目录上限只数用户自己的项，否则用户实际只能放 29 项。
+- **`收件箱` 位置被同名文件占着时不改名、不删除**，直接报错让用户处理——那是用户的东西，系统不替用户做主。
+- **来源本身就在收件箱里时跳过**，不复制第二份；否则每次从收件箱打开文件都会越堆越多。
+- **只收文件，拒收文件夹**；外部文件名先收敛成合法名称（去非法字符、压空白、截 80 字），再按同层已有名称递增。
 
 多选与批量的三条口径（写进文档，不是遗漏）：
 
@@ -143,7 +151,9 @@
 
 ### B15 没有收件箱
 
-- 规格 §5 的收件箱（其他 App 通过「用 FileReader 打开」送进来的文件先进收件箱再决定去向）整条未实现；`Info.plist` / `DocumentGroup` 侧也没有承接入口。
+- 事实（修前）：规格 §5 的收件箱（其他 App 通过「用 FileReader 打开」送进来的文件先进收件箱再决定去向）整条未实现；`Info.plist` / `DocumentGroup` 侧也没有承接入口。
+- 现状：纯层 `InboxIntake` 已实现并实测；`RootTabView` 用 `.onOpenURL` 承接、`InboxStore` 后台复制到 `收件箱/`；`project.yml` 声明了文档类型与 `LSSupportsOpeningDocumentsInPlace`。
+- 未验证：iOS 实际投递（Safari 下载 → 用 FileReader 打开、其他 App 分享面板）需要真机/模拟器，本机只做到纯层与 harness 实测 + UI 语法解析。
 
 ### B16 根目录 30 条上限未实现
 
@@ -227,4 +237,5 @@
 |---|---|
 | B01、B02、B23 | 纯逻辑层，临时目录写 XCTest 即可，`pwsh -File scripts/test-pure.ps1` 能跑 |
 | B04、B08、B13 | 需要先把级联/键映射逻辑从 UI 下沉到 `FileReaderPure` 或 Core，才能脱离 iOS 测 |
+| B15 | 纯层 `InboxIntake` 可本机实测（14 例 + harness 8 项）；`onOpenURL` 实际投递必须真机/模拟器 |
 | B03、B05、B06、B07、B17、B21、B22 | 必须真机或模拟器（PDFKit / SwiftUI 行为），本机只能做到「代码级判定」 |

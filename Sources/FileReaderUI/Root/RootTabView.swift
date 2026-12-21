@@ -6,8 +6,9 @@ import FileReaderCore
 ///
 /// 启动顺序是固定的（文档 §4.4）：
 /// 1. 回收站惰性清理（过期 30 天的真删掉）；
-/// 2. 旁挂记录对账（文件没了就清记录）；
-/// 3. 再放 TabView 出来，各页自己去读文件系统。
+/// 2. 确保「收件箱」存在（其他 App 送来的文件得有地方落）；
+/// 3. 旁挂记录对账（文件没了就清记录）；
+/// 4. 再放 TabView 出来，各页自己去读文件系统。
 ///
 /// 顺序不能反：先放界面再清库，用户会看到几条点进去打不开的「最近阅读」。
 public struct RootTabView: View {
@@ -16,6 +17,7 @@ public struct RootTabView: View {
     @Environment(\.scenePhase) private var scenePhase
 
     @State private var isReady = false
+    @State private var inbox = InboxStore()
 
     public init() {}
 
@@ -38,7 +40,12 @@ public struct RootTabView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
+        .environment(inbox)
         .task { launch() }
+        // 文档 §5 收件箱：其他 App「用 FileReader 打开」送进来的文件先进收件箱
+        .onOpenURL { url in
+            inbox.receive([url])
+        }
         // 长期在前台挂着也不留过期垃圾：每次回到前台再按 30 天规则清一次
         .onChange(of: scenePhase) { _, phase in
             if phase == .active, isReady {
@@ -61,7 +68,10 @@ public struct RootTabView: View {
         // 1. 文档 §4.3：回收站惰性清理；过期 = 真删，连带清掉它的记录
         purgeExpiredTrash(trash)
 
-        // 2. 文档 §4.4：文件系统是真相。仍在回收站里的文件不算「消失」，
+        // 2. 文档 §4.4：确保「收件箱」存在。建不出来只记错误，不阻断启动
+        inbox.prepareOnLaunch()
+
+        // 3. 文档 §4.4：文件系统是真相。仍在回收站里的文件不算「消失」，
         //    记录要留着，否则恢复回来就丢了读到第几页（BUG清单 B04）
         let restorable = trash.load().map {
             PersistenceCascade.PreservedPath(

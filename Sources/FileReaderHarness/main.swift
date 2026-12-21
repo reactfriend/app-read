@@ -262,6 +262,37 @@ harness.check("zip-slip 上跳被拒", ArchiveExtraction.safeRelativePath("../et
 harness.check("绝对路径被拒", ArchiveExtraction.safeRelativePath("/etc/passwd") == nil)
 harness.check("__MACOSX 被跳过", ArchiveExtraction.isSkippable(entryPath: "__MACOSX/a.jpg"))
 
+// MARK: - 10. 收件箱（§5 / §4.4）
+
+harness.scenario("收件箱（§5）")
+let incoming = root.appendingPathComponent("Incoming", isDirectory: true)
+try fileManager.createDirectory(at: incoming, withIntermediateDirectories: true)
+let intake = InboxIntake(rootURL: root)
+try intake.ensureInbox()
+harness.check("收件箱已建出来", intake.inboxExists())
+harness.equal("收件箱名固定", intake.inboxURL.lastPathComponent, "收件箱")
+
+let mailed = incoming.appendingPathComponent("外部.bin")
+try Data("payload".utf8).write(to: mailed)
+let firstReceive = try intake.receive([mailed])
+harness.equal("收到 1 个文件", firstReceive.copiedCount, 1)
+harness.check("来源文件保留", fileManager.fileExists(atPath: mailed.path))
+
+let secondReceive = try intake.receive([mailed])
+harness.equal("同名自动递增", secondReceive.receipts.first?.storedName, "外部 1.bin")
+
+let resent = try intake.receive([intake.inboxURL.appendingPathComponent("外部.bin")])
+harness.equal("收件箱里的文件再次打开不重复复制", resent.skippedCount, 1)
+
+let oversize = try InboxIntake(rootURL: root, sizeProvider: { _ in ImportLimits.maxFileSizeBytes + 1 })
+    .receive([mailed])
+harness.equal("超 500MB 拒收", oversize.rejectedCount, 1)
+harness.equal(
+    "拒收时收件箱不多出文件",
+    try fileManager.contentsOfDirectory(atPath: intake.inboxURL.path).count,
+    2
+)
+
 // MARK: - 收尾
 
 try? fileManager.removeItem(at: root)

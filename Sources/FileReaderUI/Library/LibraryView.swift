@@ -22,6 +22,8 @@ public struct LibraryView: View {
 struct DirectoryView: View {
 
     @Environment(\.modelContext) private var modelContext
+    /// 收件箱（文档 §5）：其他 App 送来的文件由根页承接，这里只负责收到后刷新与提示
+    @Environment(InboxStore.self) private var inbox: InboxStore?
 
     @State private var store: LibraryStore
     /// 文件级阅读设置：改名/移动后要跟着文件走（BUG 清单 B08）
@@ -66,6 +68,11 @@ struct DirectoryView: View {
     @State private var unzippingItem: LibraryStore.Item?
 
     static let selectionSpace = "library.selection"
+
+    /// 当前在收件箱里浏览时，新收到的文件要立刻出现在列表上。
+    private var isShowingInbox: Bool {
+        !store.isRootDirectory && store.directoryURL.lastPathComponent == InboxIntake.inboxName
+    }
 
     init(directoryURL: URL?) {
         _store = State(initialValue: LibraryStore(directoryURL: directoryURL))
@@ -207,6 +214,24 @@ struct DirectoryView: View {
         }
         .onChange(of: store.errorMessage) { _, message in
             if let message { alertMessage = message }
+        }
+        // 收件箱收到新文件：当前页是根目录或收件箱本身时立刻反映出来，
+        // 在别的文件夹里看列表就不必刷新（文件落在收件箱，跟这层无关）
+        .onChange(of: inbox?.changeToken) { _, _ in
+            guard let inbox else { return }
+            if let message = inbox.notice {
+                notice = message
+                inbox.clearNotice()
+            }
+            if store.isRootDirectory || isShowingInbox {
+                store.reload()
+            }
+        }
+        // 启动阶段准备收件箱失败、或接收被拒：这类是要处理的失败，用 alert
+        .onChange(of: inbox?.errorMessage) { _, message in
+            guard let message, let inbox else { return }
+            alertMessage = message
+            inbox.clearError()
         }
         .alert("新建文件夹", isPresented: $showNewFolder) {
             TextField("名称", text: $newFolderName)
