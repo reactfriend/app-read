@@ -1,3 +1,4 @@
+#if !os(macOS)
 import SwiftUI
 import FileReaderCore
 
@@ -98,3 +99,4 @@ struct MoveTargetPicker: View {
         .accessibilityLabel(node.depth == 0 ? "文件库根目录" : node.name)
     }
 }
+#endif

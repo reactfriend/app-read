@@ -1,3 +1,4 @@
+#if !os(macOS)
 #if canImport(SwiftUI)
 import SwiftUI
 
@@ -32,4 +33,5 @@ public enum EpubReaderFactory {
         builder?(fileURL)
     }
 }
+#endif
 #endif

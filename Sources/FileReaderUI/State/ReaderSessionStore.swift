@@ -1,3 +1,4 @@
+#if !os(macOS)
 #if canImport(SwiftData)
 import Foundation
 import Observation
@@ -214,4 +215,5 @@ public final class ReaderSessionStore {
     }
 }
 
+#endif
 #endif

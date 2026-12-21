@@ -1,3 +1,4 @@
+#if !os(macOS)
 import SwiftUI
 import FileReaderCore
 
@@ -62,3 +63,4 @@ struct ItemInfoSheet: View {
         }
     }
 }
+#endif

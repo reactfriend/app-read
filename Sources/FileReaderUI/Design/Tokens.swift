@@ -1,3 +1,4 @@
+#if !os(macOS)
 import SwiftUI
 import FileReaderCore
 
@@ -129,3 +130,4 @@ public enum Tokens {
         #endif
     }
 }
+#endif

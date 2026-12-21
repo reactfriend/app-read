@@ -1,3 +1,4 @@
+#if !os(macOS)
 import SwiftUI
 
 /// 非阻塞提示条：操作成功的反馈不再弹 alert 打断当前阅读。
@@ -43,3 +44,4 @@ extension View {
         modifier(NoticeBarModifier(message: message))
     }
 }
+#endif

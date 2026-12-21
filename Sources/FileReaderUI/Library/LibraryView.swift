@@ -1,3 +1,4 @@
+#if !os(macOS)
 import SwiftUI
 import SwiftData
 import UniformTypeIdentifiers
@@ -1227,3 +1228,4 @@ private struct FolderGridCell: View {
         .contentShape(RoundedRectangle(cornerRadius: Tokens.cornerRadius, style: .continuous))
     }
 }
+#endif

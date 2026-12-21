@@ -1,4 +1,4 @@
-#if os(iOS)
+#if !os(macOS)
 import UIKit
 
 /// 文档 §10：亮度设置要真的作用到屏幕，而不只是存一个数。

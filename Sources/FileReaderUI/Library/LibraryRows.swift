@@ -1,3 +1,4 @@
+#if !os(macOS)
 import SwiftUI
 import FileReaderCore
 
@@ -68,3 +69,4 @@ struct FileRow: View {
         }
     }
 }
+#endif

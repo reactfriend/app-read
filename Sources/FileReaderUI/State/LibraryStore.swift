@@ -1,3 +1,4 @@
+#if !os(macOS)
 import Foundation
 import Observation
 import FileReaderCore
@@ -464,3 +465,4 @@ public final class LibraryStore: @unchecked Sendable {
         try fileManager.createDirectory(at: directoryURL, withIntermediateDirectories: true)
     }
 }
+#endif

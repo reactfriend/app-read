@@ -1,3 +1,4 @@
+#if !os(macOS)
 import Foundation
 import Observation
 import FileReaderCore
@@ -139,3 +140,4 @@ public final class SettingsStore {
         return try? JSONDecoder().decode(type, from: data)
     }
 }
+#endif

@@ -1,4 +1,4 @@
-#if os(iOS)
+#if !os(macOS)
 import SwiftUI
 
 /// 加密 PDF 的密码面板（文档 §13.3 验证边界）。

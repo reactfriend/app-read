@@ -91,7 +91,7 @@ open FileReader.xcodeproj     # 选 iPhone 模拟器，⌘R
 2. **确认 `App/PrivacyInfo.xcprivacy` 在 Copy Bundle Resources 里**——漏了就是 ITMS-91053。
 3. 真机验证按规格 §13.4 V1–V9 逐条执行。
 
-> 已知债：`swift test` 整包在 macOS 上会失败，因为 `ReaderView`、`RootTabView` 直接引用 iOS-only 的 `PDFReaderView` / `QuickLookReaderView`，这些视图没有 `#if os(iOS)` 守卫。`tests.yml` 的 macOS job 因此只编译 `FileReaderCore`；补上守卫后才能恢复整包 `swift test`（含 CoreTests 22 例）。
+> `FileReaderUI` 只给 iOS 用：每个文件首行是 `#if !os(macOS)`，macOS 上编译成空模块。原因是这一层直接引用 iOS-only 的 `PDFReaderView`、`QuickLookReaderView`、UIKit 与 PencilKit。加守卫之前，macOS 的整包 `swift test` 会卡在 UI 编译，连带 `FileReaderCoreTests` 22 例跑不起来；加上之后 macOS job 恢复为 `swift test --parallel`。用 `!os(macOS)` 而不是 `os(iOS)`，是为了让 Windows 上守卫为真，`scripts/parse-check.ps1` 仍能覆盖这些文件的语法。
 
 `project.yml` 由 XcodeGen 使用，属于「未验证」产物：它在 Windows 上写的，没在 Mac 上跑过；首次执行若报 Team 缺失，填上自己的 `DEVELOPMENT_TEAM` 即可。
 
@@ -121,7 +121,7 @@ open FileReader.xcodeproj     # 选 iPhone 模拟器，⌘R
 
 已实测（Windows 11 + Swift 6.1 + MSVC 14.44）：`swift test` 编译零警告、纯逻辑层 **155 例全通过**（XCTest 84 + swift-testing 71），耗时约 0.35 秒；harness **69 项全通过**。`FileReaderCoreTests` 的 22 例依赖 SwiftData / PDFKit，仍只能在 macOS 上跑；`FileReaderEPUB` 依赖 Readium（iOS-only），Windows 上连编译都进不去。
 
-黑盒（模拟器 / 真机点按）只能在 macOS 上做：先按「运行方式」第 2 步建 iOS App target，再按 §13.4 手工执行 V1–V9；XCUITest 自动化要等这个 App target 存在之后才能加。Windows 上没有替代方案——iOS 模拟器是 macOS 组件，`docker`、WSL 都补不上 iOS SDK。
+黑盒（模拟器 / 真机点按）只能在 macOS 上做：按「运行方式」方式 ①/②/③ 拿到一台 Mac，按 §13.4 手工执行 V1–V9；XCUITest 自动化要等这个 App target 首次真实编译通过之后才能加。Windows 上没有替代方案——iOS 模拟器是 macOS 组件，`docker`、WSL 都补不上 iOS SDK。
 
 ## 隐私清单
 
@@ -204,9 +204,11 @@ open FileReader.xcodeproj     # 选 iPhone 模拟器，⌘R
 
 | 项目 | 状态 |
 | --- | --- |
-| 编译（`swift build` / Xcode） | 未执行 —— 本机无 Swift 工具链 |
-| 单元测试 | 未执行 —— 8 个测试文件已写，共 93 个用例（`FileRouteTests` 7、`TrashStoreTests` 15、`FileOperatorTests` 15、`PersistenceTests` 12、`CoreLogicTests` 18） |
-| SwiftData 容器与级联（`PersistenceSchema` / `PersistenceCascade`） | 未执行 —— 需 macOS 跑 `PersistenceTests`；代码按 iOS 17 / macOS 14 的 SwiftData API 写 |
+| 语法解析（`swiftc -parse`） | 已执行 —— 85 个文件全通过（Sources 60 / PureTests 16 / CoreTests 3 / EPUB 子包 6），UI 层文件在 Windows 上也会完整解析 |
+| 编译（`swift build` / Xcode） | 未执行 —— Windows 无 iOS SDK；iOS 侧由 `.github/workflows/ios-simulator.yml` 在 macOS runner 上做 |
+| 单元测试（`FileReaderPure`） | 已执行 —— **155 例全通过**（XCTest 84 + swift-testing 71），Windows 11 + Swift 6.1 |
+| 端到端 harness | 已执行 —— **69 项全通过**（真实文件系统上跑导入→改名→移动→回收站→搜索→批量→撤销→收件箱→EPUB 续读） |
+| `FileReaderCoreTests` 22 例（SwiftData / PDFKit） | 未执行 —— 需 macOS 上 `swift test`；UI 层已按 `#if !os(macOS)` 排除，整包可编译 |
 | 文件夹网格、最近阅读进度、亮度还原 | 未执行 —— 需模拟器/真机走查 |
 | 真机 V1–V9（quadPoints 三端对齐、写回保真、ink/stamp 兼容性等） | 未执行 —— 需 macOS + 真机 |
 | 划选工具条（`PDFViewSelectionChanged` 通知、坐标换算、与划词手势的冲突） | 未执行 —— 需真机；代码里已按「有选区不 toggle 工具条」规避 |

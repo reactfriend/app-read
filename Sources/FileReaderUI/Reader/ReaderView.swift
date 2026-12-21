@@ -1,3 +1,4 @@
+#if !os(macOS)
 import SwiftUI
 import FileReaderCore
 
@@ -95,3 +96,4 @@ private struct UnsupportedFormatView: View {
         }
     }
 }
+#endif

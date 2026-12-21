@@ -1,3 +1,4 @@
+#if !os(macOS)
 import SwiftUI
 
 /// 分享面板的载荷包装，`sheet(item:)` 需要 `Identifiable`。
@@ -51,4 +52,5 @@ struct ShareSheet: View {
     }
 }
 
+#endif
 #endif

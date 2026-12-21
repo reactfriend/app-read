@@ -1,3 +1,4 @@
+#if !os(macOS)
 import SwiftUI
 import FileReaderCore
 
@@ -75,3 +76,4 @@ struct BatchRenameSheet: View {
         dismiss()
     }
 }
+#endif

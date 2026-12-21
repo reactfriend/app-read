@@ -1,0 +1,8 @@
+# 仓库统一 LF。Windows 上的编辑器/脚本默认写 CRLF，会把整文件算成改动，掩盖真实 diff。
+* text=auto eol=lf
+
+# 二进制资源不做换行转换
+*.png binary
+*.jpg binary
+*.pdf binary
+*.zip binary

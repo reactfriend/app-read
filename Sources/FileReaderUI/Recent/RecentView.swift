@@ -1,3 +1,4 @@
+#if !os(macOS)
 import SwiftUI
 import SwiftData
 import FileReaderCore
@@ -203,3 +204,4 @@ public struct RecentView: View {
             ?? URL(fileURLWithPath: NSTemporaryDirectory())
     }
 }
+#endif

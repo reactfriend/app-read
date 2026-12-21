@@ -1,3 +1,4 @@
+#if !os(macOS)
 import SwiftUI
 import FileReaderCore
 
@@ -113,3 +114,4 @@ struct RenameSheet: View {
         dismiss()
     }
 }
+#endif

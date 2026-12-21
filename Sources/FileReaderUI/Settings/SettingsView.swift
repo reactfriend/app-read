@@ -1,3 +1,4 @@
+#if !os(macOS)
 import SwiftUI
 import SwiftData
 import FileReaderCore
@@ -336,3 +337,4 @@ struct RecycleBinView: View {
         }
     }
 }
+#endif

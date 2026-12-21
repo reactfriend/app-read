@@ -1,4 +1,4 @@
-#if os(iOS)
+#if !os(macOS)
 import SwiftUI
 import PDFKit
 import UIKit

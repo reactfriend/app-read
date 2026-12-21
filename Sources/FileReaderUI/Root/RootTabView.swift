@@ -1,3 +1,4 @@
+#if !os(macOS)
 import SwiftUI
 import SwiftData
 import FileReaderCore
@@ -99,3 +100,4 @@ public struct RootTabView: View {
         }
     }
 }
+#endif

@@ -62,6 +62,10 @@ targets.append(contentsOf: [
         name: "FileReaderUI",
         dependencies: ["FileReaderCore"],
         path: "Sources/FileReaderUI"
+        // 这一层只给 iOS 用：每个文件首行是 `#if !os(macOS)`，在 macOS 上编译成空模块。
+        // 目的是让 macOS 上的整包 `swift test`（CoreTests 22 例）不被 iOS-only 的
+        // PDFReaderView / QuickLookReaderView / UIKit 视图卡住；Windows 上守卫为真，
+        // scripts/parse-check.ps1 仍能覆盖这些文件的语法。
     ),
     .testTarget(
         name: "FileReaderCoreTests",
