@@ -33,7 +33,7 @@ app-read/
 │       └── Root/ Library/ Recent/ Settings/
 │                            # Library/ 含文件夹网格、下钻、长按菜单、重命名面板、移动选择器、信息与分享
 ├── Tests/
-│   ├── FileReaderPureTests/ # 82 例：命名 12 / 文件操作 15 / 路由 7 / 回收站 19 / DOCX 10 / 逻辑 12 / 设置键 7
+│   ├── FileReaderPureTests/ # 88 例：命名 12 / 文件操作 15 / 路由 7 / 回收站 19 / DOCX 10 / 逻辑 12 / 设置键 7 / 排序 6
 │   └── FileReaderCoreTests/ # 22 例：SwiftData 17 / PDFKit 5
 └── App/
     ├── FileReaderApp.swift   # @main 入口，由 Xcode target 引用（不在 Package.swift 中）
@@ -70,7 +70,7 @@ app-read/
 
 三件齐全后执行 `pwsh -File scripts/test-pure.ps1`，脚本会自己找 Swift、设好 `SDKROOT`、导入 `vcvars64.bat` 的 MSVC 环境再跑测试。
 
-已实测（Windows 11 + Swift 6.1 + MSVC 14.44）：`swift test` 编译零警告、纯逻辑层 **82 例全通过**（XCTest 34 + swift-testing 48），耗时约 0.15 秒。`FileReaderCoreTests` 的 22 例依赖 SwiftData / PDFKit，仍只能在 macOS 上跑。
+已实测（Windows 11 + Swift 6.1 + MSVC 14.44）：`swift test` 编译零警告、纯逻辑层 **88 例全通过**（XCTest 34 + swift-testing 54），耗时约 0.15 秒。`FileReaderCoreTests` 的 22 例依赖 SwiftData / PDFKit，仍只能在 macOS 上跑。
 
 黑盒（模拟器 / 真机点按）只能在 macOS 上做：先按「运行方式」第 2 步建 iOS App target，再按 §13.4 手工执行 V1–V9；XCUITest 自动化要等这个 App target 存在之后才能加。Windows 上没有替代方案——iOS 模拟器是 macOS 组件，`docker`、WSL 都补不上 iOS SDK。
 

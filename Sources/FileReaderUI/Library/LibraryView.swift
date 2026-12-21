@@ -35,6 +35,11 @@ struct DirectoryView: View {
     /// 非阻塞提示：删除、复制、改名这些「做完就算」的反馈不弹窗
     @State private var notice: String?
 
+    /// 导入时遇到同名文件：先问「替换 / 保留两者」，再带着选择开始复制
+    @State private var pendingImport: [URL] = []
+    @State private var conflictNames: [String] = []
+    @State private var showConflictChoice = false
+
     @State private var renameTarget: LibraryStore.Item?
     @State private var moveTarget: LibraryStore.Item?
     @State private var infoTarget: LibraryStore.Item?
@@ -69,6 +74,9 @@ struct DirectoryView: View {
         }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
+                sortMenu
+            }
+            ToolbarItem(placement: .primaryAction) {
                 Menu {
                     Button("导入文件", systemImage: "square.and.arrow.down") { isImporting = true }
                     Button("新建文件夹", systemImage: "folder.badge.plus") { showNewFolder = true }
@@ -90,10 +98,28 @@ struct DirectoryView: View {
             case .success(let urls):
                 // 安全作用域访问由 LibraryStore 在后台复制期间整段持有；
                 // 这里不能再自己 stop，否则复制还没结束权限就没了（BUG清单 B05）
-                store.importFiles(from: urls)
+                let conflicts = store.conflictingNames(for: urls)
+                if conflicts.isEmpty {
+                    store.importFiles(from: urls)
+                } else {
+                    pendingImport = urls
+                    conflictNames = conflicts
+                    showConflictChoice = true
+                }
             case .failure(let error):
                 alertMessage = "选择文件失败：\(error.localizedDescription)"
             }
+        }
+        .confirmationDialog(
+            "有 \(conflictNames.count) 个同名文件",
+            isPresented: $showConflictChoice,
+            titleVisibility: .visible
+        ) {
+            Button("替换现有文件", role: .destructive) { startImport(conflict: .replace) }
+            Button("保留两者") { startImport(conflict: .keepBoth) }
+            Button("取消", role: .cancel) { clearPendingImport() }
+        } message: {
+            Text(conflictMessage)
         }
         .onChange(of: store.errorMessage) { _, message in
             if let message { alertMessage = message }
@@ -147,6 +173,54 @@ struct DirectoryView: View {
         .fullScreenCover(item: $openFile) { file in
             ReaderView(fileURL: file.url)
         }
+    }
+
+    // MARK: - 工具栏
+
+    /// 排序：同一键再点一次翻转方向；选项写进 UserDefaults，下次打开沿用。
+    private var sortMenu: some View {
+        Menu {
+            ForEach(LibrarySortKey.allCases, id: \.self) { key in
+                Button {
+                    store.setSort(store.sort.toggled(key))
+                } label: {
+                    if key == store.sort.key {
+                        Label(
+                            "\(key.title)（\(store.sort.ascending ? "升序" : "降序")）",
+                            systemImage: store.sort.ascending ? "chevron.up" : "chevron.down"
+                        )
+                    } else {
+                        Label(key.title, systemImage: "circle")
+                    }
+                }
+            }
+        } label: {
+            Image(systemName: "arrow.up.arrow.down")
+                .font(Tokens.textStyle(.body))
+                .frame(width: Tokens.minHitTarget, height: Tokens.minHitTarget)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel("排序：\(store.sort.title)")
+    }
+
+    // MARK: - 导入冲突
+
+    private var conflictMessage: String {
+        let preview = conflictNames.prefix(3).joined(separator: "、")
+        let suffix = conflictNames.count > 3 ? " 等" : ""
+        return "替换会覆盖库里的同名文件；保留两者会把新文件改名为「名称 1」这类不重名的形式。\n\(preview)\(suffix)"
+    }
+
+    private func startImport(conflict: LibraryStore.ImportConflict) {
+        let urls = pendingImport
+        clearPendingImport()
+        guard !urls.isEmpty else { return }
+        store.importFiles(from: urls, conflict: conflict)
+    }
+
+    private func clearPendingImport() {
+        pendingImport = []
+        conflictNames = []
     }
 
     // MARK: - 列表

@@ -31,19 +31,28 @@ public final class LibraryStore: @unchecked Sendable {
     /// 否则冷启动第一帧会闪一下「还没有文件」（文档 §4.4）。
     public private(set) var hasLoadedOnce = false
 
+    /// 列表排序（文档 §5）。文件夹恒在前，与键无关。
+    public private(set) var sort: LibrarySort
+
     /// 文件库根目录。
     public let rootURL: URL
     /// 当前浏览目录。
     public let directoryURL: URL
 
     private let fileManager: FileManager
+    private let defaults: UserDefaults
+
+    private static let sortKey = "library.sort.v1"
 
     public init(
         rootURL: URL? = nil,
         directoryURL: URL? = nil,
-        fileManager: FileManager = .default
+        fileManager: FileManager = .default,
+        defaults: UserDefaults = .standard
     ) {
         self.fileManager = fileManager
+        self.defaults = defaults
+        self.sort = Self.loadSort(defaults: defaults)
         let resolvedRoot = rootURL
             ?? fileManager.urls(for: .documentDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSTemporaryDirectory())
@@ -94,8 +103,21 @@ public final class LibraryStore: @unchecked Sendable {
                 )
             }
             .sorted { lhs, rhs in
-                if lhs.isDirectory != rhs.isDirectory { return lhs.isDirectory }
-                return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
+                LibrarySorter.isOrderedBefore(
+                    LibrarySortEntry(
+                        name: lhs.name,
+                        isDirectory: lhs.isDirectory,
+                        modifiedAt: lhs.modifiedAt,
+                        byteSize: lhs.byteSize
+                    ),
+                    LibrarySortEntry(
+                        name: rhs.name,
+                        isDirectory: rhs.isDirectory,
+                        modifiedAt: rhs.modifiedAt,
+                        byteSize: rhs.byteSize
+                    ),
+                    by: sort
+                )
             }
             errorMessage = nil
         } catch {
@@ -106,17 +128,49 @@ public final class LibraryStore: @unchecked Sendable {
         }
     }
 
+    // MARK: - 排序（文档 §5）
+
+    /// 同一键再选一次即翻转方向；选择写进 UserDefaults，下次打开沿用。
+    public func setSort(_ newSort: LibrarySort) {
+        guard newSort != sort else { return }
+        sort = newSort
+        defaults.set(try? JSONEncoder().encode(sort), forKey: Self.sortKey)
+        reload()
+    }
+
+    private static func loadSort(defaults: UserDefaults) -> LibrarySort {
+        guard let data = defaults.data(forKey: sortKey),
+              let stored = try? JSONDecoder().decode(LibrarySort.self, from: data) else {
+            return .default
+        }
+        return stored
+    }
+
     // MARK: - 导入
+
+    /// 同名时的处理方式（文档 §5：替换 / 保留两者）。
+    public enum ImportConflict: Sendable {
+        case keepBoth
+        case replace
+    }
 
     /// 是否正在复制文件。视图据此显示进度，避免用户以为按钮没响应。
     public private(set) var isImporting = false
 
-    /// 导入外部文件到当前目录：体积校验 → 冲突改名 → 复制进沙盒。
+    /// 与当前目录重名的候选名，视图据此决定要不要先问「替换还是保留两者」。
+    public func conflictingNames(for urls: [URL]) -> [String] {
+        let existing = Set(items.map { $0.name.lowercased() })
+        return urls
+            .map(\.lastPathComponent)
+            .filter { existing.contains($0.lowercased()) }
+    }
+
+    /// 导入外部文件到当前目录：体积校验 → 冲突处理 → 复制进沙盒。
     ///
     /// 复制放在非隔离的异步函数里执行（`docs/BUG清单.md` B05）：
     /// 200 项 × 500MB 在主线程序列拷贝会把界面冻死，还可能被 watchdog 杀掉。
     /// 安全作用域访问也一并挪进后台循环，保证整个复制周期内都有效。
-    public func importFiles(from urls: [URL]) {
+    public func importFiles(from urls: [URL], conflict: ImportConflict = .keepBoth) {
         guard !isImporting else {
             errorMessage = "正在导入，请稍候"
             return
@@ -140,7 +194,8 @@ public final class LibraryStore: @unchecked Sendable {
             let outcome = await Self.copyInBackground(
                 urls: urls,
                 into: destination,
-                existingNames: existingNames
+                existingNames: existingNames,
+                conflict: conflict
             )
             guard let self else { return }
             self.isImporting = false
@@ -153,7 +208,8 @@ public final class LibraryStore: @unchecked Sendable {
     private nonisolated static func copyInBackground(
         urls: [URL],
         into directory: URL,
-        existingNames: [String]
+        existingNames: [String],
+        conflict: ImportConflict
     ) async -> ImportOutcome {
         let fileManager = FileManager.default
         var outcome = ImportOutcome()
@@ -167,6 +223,34 @@ public final class LibraryStore: @unchecked Sendable {
                 let size = byteSize(of: source)
                 if let violation = ImportLimits.validateFileSize(size) {
                     outcome.errorMessage = violation.message
+                    continue
+                }
+
+                // 替换只对「同名且是普通文件」生效：同名文件夹一律走改名，
+                // 否则一次替换会把用户的整个文件夹顶掉。
+                let directTarget = directory.appendingPathComponent(source.lastPathComponent)
+                let canReplace = conflict == .replace && isRegularFile(at: directTarget, fileManager: fileManager)
+
+                if canReplace {
+                    // 先落临时文件并复核体积，通过了才原子替换：旧文件在替换成功前一直完好，
+                    // 超限或复制失败都只是丢弃临时文件。
+                    let temp = directTarget
+                        .deletingLastPathComponent()
+                        .appendingPathComponent(".import-\(UUID().uuidString).tmp")
+                    try fileManager.copyItem(at: source, to: temp)
+                    if let violation = ImportLimits.validateFileSize(byteSize(of: temp)) {
+                        try? fileManager.removeItem(at: temp)
+                        outcome.errorMessage = violation.message
+                        continue
+                    }
+                    do {
+                        _ = try fileManager.replaceItemAt(directTarget, withItemAt: temp)
+                    } catch {
+                        try? fileManager.removeItem(at: temp)
+                        throw error
+                    }
+                    outcome.replacedCount += 1
+                    outcome.importedCount += 1
                     continue
                 }
 
@@ -198,7 +282,15 @@ public final class LibraryStore: @unchecked Sendable {
 
     private struct ImportOutcome: Sendable {
         var importedCount = 0
+        var replacedCount = 0
         var errorMessage: String?
+    }
+
+    /// 只有「同名且是普通文件」才允许替换；同名文件夹一律走改名。
+    private nonisolated static func isRegularFile(at url: URL, fileManager: FileManager) -> Bool {
+        var isDirectory: ObjCBool = false
+        guard fileManager.fileExists(atPath: url.path, isDirectory: &isDirectory) else { return false }
+        return !isDirectory.boolValue
     }
 
     /// `fileSize` 在 iCloud 占位文件上会是 nil，退回已分配字节数，避免上限被 0 绕过。

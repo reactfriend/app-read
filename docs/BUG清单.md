@@ -21,6 +21,10 @@
 | B07 | 已修 | 「标记」菜单 →「手写签名」；`SignaturePadView` 归一化笔画渲染 600×220 PNG，插入当前页右下角 | 源码 + 语法解析，未编译/未实机 |
 | B17 | 已修 | `load` 判 `isLocked` → `PasswordPromptView` → `unlock(withPassword:)` 后继续 `activate` | 源码 + 语法解析，未编译/未实机 |
 | B08 | 已修 | 键改库内相对路径；启动时迁移旧的绝对键；改名/移动 `rekey`；purge/清空 `removeOverrides` | 纯层实测（`SettingsScope` 7 例）；UI 侧接线仅语法解析 |
+| B09 | 已修 | 导入前 `conflictingNames` 查同层重名 → 弹「替换 / 保留两者」；替换先落临时文件复核体积，再 `replaceItemAt` 原子替换（不动源文件） | 源码 + 语法解析，未编译/未实机 |
+| B12 | 已修 | 排序下沉 `LibrarySorter`（文件夹恒前、数字感知、同键翻转方向），库工具条切换并写 UserDefaults | **纯层实测 6 例**；UI 侧接线仅语法解析 |
+
+替换同名文件后阅读进度与文件级设置保留在原来的路径键上：新内容页数变小时进度由 `PDFReaderView` 夹取到有效页，不会越界；若用户希望「换书即从第 1 页读」，需要另立规则，当前按「同一路径视为同一本书」处理。
 
 同时修 `SignaturePDFAnnotation.draw`：PDF 坐标 y 轴向上，原实现未翻转 CGImage，签名会上下颠倒。B06 的手绘是矢量描边，不受此影响。
 
