@@ -26,6 +26,8 @@ struct DirectoryView: View {
     @State private var store: LibraryStore
     /// 文件级阅读设置：改名/移动后要跟着文件走（BUG 清单 B08）
     @State private var settingsStore = SettingsStore()
+    /// 撤销栈（文档 §4.2）：删除、移动、改名、新建文件夹各可撤 10 条
+    @State private var undo = LibraryUndoStore()
 
     @State private var isImporting = false
     @State private var showNewFolder = false
@@ -73,6 +75,20 @@ struct DirectoryView: View {
             }
         }
         .toolbar {
+            // 有可撤销操作时才出现：平时不占导航栏位置
+            if let title = undo.nextTitle {
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        performUndo()
+                    } label: {
+                        Image(systemName: "arrow.uturn.backward")
+                            .font(Tokens.textStyle(.body))
+                            .frame(width: Tokens.minHitTarget, height: Tokens.minHitTarget)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("撤销\(title)")
+                }
+            }
             ToolbarItem(placement: .primaryAction) {
                 sortMenu
             }
@@ -129,7 +145,8 @@ struct DirectoryView: View {
             Button("取消", role: .cancel) { newFolderName = "" }
             Button("创建") {
                 do {
-                    try store.createFolder(named: newFolderName)
+                    let created = try store.createFolder(named: newFolderName)
+                    recordCreateUndo(created)
                 } catch let error as FileNamingError {
                     alertMessage = error.message
                 } catch {
@@ -315,17 +332,33 @@ struct DirectoryView: View {
     private func moveToRecycleBin(_ item: LibraryStore.Item) {
         let relativePath = store.relativePath(of: item)
         do {
-            _ = try TrashStore(rootURL: store.rootURL).moveToTrash(
+            let entry = try TrashStore(rootURL: store.rootURL).moveToTrash(
                 at: item.url,
                 isDirectory: item.isDirectory,
                 relativePath: relativePath
             )
             store.reload()
             notice = "已移入回收站，30 天内可在设置里恢复"
+            recordTrashUndo(entry, name: item.name)
         } catch let error as TrashError {
             alertMessage = error.message
         } catch {
             alertMessage = "删除失败：\(error.localizedDescription)"
+        }
+    }
+
+    /// 删除的撤销 = 按回收站条目原样恢复；阅读记忆本来就没删（B04），恢复后直接续上。
+    private func recordTrashUndo(_ entry: TrashEntry, name: String) {
+        let rootURL = store.rootURL
+        undo.record("删除「\(name)」") {
+            switch try TrashStore(rootURL: rootURL).restore(entry) {
+            case .restored:
+                return "已恢复「\(name)」"
+            case .renamed(_, let newName):
+                return "原位置已有同名文件，已恢复为「\(newName)」"
+            case .fellBackToRoot:
+                return "原文件夹已不存在，已恢复到根目录"
+            }
         }
     }
 
@@ -346,10 +379,38 @@ struct DirectoryView: View {
                 )
                 settingsStore.rekey(from: item.url, to: renamed)
             }
+            recordRenameUndo(item: item, renamed: renamed, newPath: newPath, oldPath: oldPath)
         } catch let error as FileOperationError {
             alertMessage = error.message
         } catch {
             alertMessage = "重命名失败：\(error.localizedDescription)"
+        }
+    }
+
+    private func recordRenameUndo(
+        item: LibraryStore.Item,
+        renamed: URL,
+        newPath: String,
+        oldPath: String
+    ) {
+        let rootURL = store.rootURL
+        let settings = settingsStore
+        let isDirectory = item.isDirectory
+        let originalName = item.name
+        let context = modelContext
+        undo.record("改名「\(originalName)」→「\(renamed.lastPathComponent)」") {
+            let restored = try FileOperator(rootURL: rootURL).rename(renamed, to: originalName)
+            let backPath = PathRelation.relativePath(of: restored, in: rootURL)
+            if backPath != newPath {
+                PersistenceCascade.rekey(
+                    from: newPath,
+                    to: backPath,
+                    isDirectory: isDirectory,
+                    context: context
+                )
+                settings.rekey(from: renamed, to: restored)
+            }
+            return "已把「\(renamed.lastPathComponent)」改回「\(originalName)」"
         }
     }
 
@@ -373,10 +434,34 @@ struct DirectoryView: View {
             if moved.lastPathComponent != item.name {
                 notice = "目标位置已有同名文件，已改名为「\(moved.lastPathComponent)」"
             }
+            recordMoveUndo(item: item, moved: moved, newPath: newPath)
         } catch let error as FileOperationError {
             alertMessage = error.message
         } catch {
             alertMessage = "移动失败：\(error.localizedDescription)"
+        }
+    }
+
+    private func recordMoveUndo(item: LibraryStore.Item, moved: URL, newPath: String) {
+        let rootURL = store.rootURL
+        let settings = settingsStore
+        let isDirectory = item.isDirectory
+        let parent = item.url.deletingLastPathComponent()
+        let name = item.name
+        let context = modelContext
+        undo.record("移动「\(name)」") {
+            let back = try FileOperator(rootURL: rootURL).move(moved, into: parent)
+            let backPath = PathRelation.relativePath(of: back, in: rootURL)
+            if backPath != newPath {
+                PersistenceCascade.rekey(
+                    from: newPath,
+                    to: backPath,
+                    isDirectory: isDirectory,
+                    context: context
+                )
+                settings.rekey(from: moved, to: back)
+            }
+            return "已把「\(back.lastPathComponent)」移回「\(parent.lastPathComponent)」"
         }
     }
 
@@ -388,6 +473,40 @@ struct DirectoryView: View {
             alertMessage = error.message
         } catch {
             alertMessage = "复制失败：\(error.localizedDescription)"
+        }
+    }
+
+    // MARK: - 撤销
+
+    /// 新建文件夹的撤销 = 把这个空文件夹移进回收站（仍走 30 天保留，不直接物理删）。
+    private func recordCreateUndo(_ folder: LibraryStore.Item) {
+        let rootURL = store.rootURL
+        let path = PathRelation.relativePath(of: folder.url, in: rootURL)
+        let name = folder.name
+        undo.record("新建文件夹「\(name)」") {
+            _ = try TrashStore(rootURL: rootURL).moveToTrash(
+                at: folder.url,
+                isDirectory: true,
+                relativePath: path
+            )
+            return "已撤销新建文件夹「\(name)」"
+        }
+    }
+
+    private func performUndo() {
+        guard let result = undo.undo() else { return }
+        switch result {
+        case .success(let message):
+            store.reload()
+            notice = message
+        case .failure(let error):
+            if let trash = error as? TrashError {
+                alertMessage = "撤销失败：\(trash.message)"
+            } else if let operation = error as? FileOperationError {
+                alertMessage = "撤销失败：\(operation.message)"
+            } else {
+                alertMessage = "撤销失败：\(error.localizedDescription)"
+            }
         }
     }
 }
