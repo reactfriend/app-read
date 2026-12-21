@@ -179,6 +179,17 @@ public final class LibraryStore: @unchecked Sendable {
             errorMessage = violation.message
             return
         }
+        // 根目录 ≤ 30 项（文档 §5）：替换同名不会增加项数，先扣掉可替换的部分再校验
+        if isRootDirectory {
+            let replaceable = conflict == .replace
+                ? Set(conflictingNames(for: urls).map { $0.lowercased() }).count
+                : 0
+            let adding = max(0, urls.count - replaceable)
+            if let violation = ImportLimits.validateRootItems(existing: items.count, adding: adding) {
+                errorMessage = violation.message
+                return
+            }
+        }
         // 写入前先看空间：宁可一次拒掉，也不要在拷到一半时失败留下半截文件
         if let violation = spaceViolation(for: urls) {
             errorMessage = violation.message
@@ -305,6 +316,10 @@ public final class LibraryStore: @unchecked Sendable {
 
     @discardableResult
     public func createFolder(named rawName: String) throws -> Item {
+        if isRootDirectory,
+           let violation = ImportLimits.validateRootItems(existing: items.count, adding: 1) {
+            throw violation
+        }
         let name = try FileNaming.validateUserInput(rawName)
         let siblings = folders.map(\.name)
         guard !siblings.contains(where: { $0.compare(name, options: .caseInsensitive) == .orderedSame }) else {
@@ -338,6 +353,77 @@ public final class LibraryStore: @unchecked Sendable {
         reload()
         return result
     }
+
+    // MARK: - 全局搜索（文档 §5：跨目录、大小写不敏感、文件名 + 内容、上限 300）
+
+    /// 从库根向下遍历一层层找，不限于当前目录。
+    /// 内容匹配只覆盖能直读文本的格式（纯文本）与 PDF；Office、压缩包、电子书不参与内容搜索，
+    /// 它们仍可按文件名命中——这类格式要么解析代价太大，要么本就没有可实现的正则文本层。
+    public func search(_ query: String) -> [SearchHit] {
+        let q = LibrarySearch.normalized(query)
+        guard !q.isEmpty else { return [] }
+
+        var candidates: [SearchCandidate] = []
+        collectCandidates(in: rootURL, into: &candidates)
+
+        return LibrarySearch.search(
+            q,
+            in: candidates,
+            rootURL: rootURL,
+            content: { urls in Self.contentText(for: urls) }
+        )
+    }
+
+    private func collectCandidates(in directory: URL, into result: inout [SearchCandidate]) {
+        guard result.count < ImportLimits.maxBookmarkOrSearchResults * 4 else { return }
+        let keys: [URLResourceKey] = [.isDirectoryKey, .isRegularFileKey]
+        guard let urls = try? fileManager.contentsOfDirectory(
+            at: directory,
+            includingPropertiesForKeys: keys,
+            options: [.skipsHiddenFiles, .skipsPackageDescendants]
+        ) else { return }
+
+        for url in urls {
+            let values = try? url.resourceValues(forKeys: Set(keys))
+            let isDirectory = values?.isDirectory ?? false
+            result.append(
+                SearchCandidate(
+                    url: url,
+                    name: url.lastPathComponent,
+                    isDirectory: isDirectory
+                )
+            )
+            if isDirectory {
+                collectCandidates(in: url, into: &result)
+            }
+        }
+    }
+
+    /// 内容搜索的取文本入口。体积大或解析不了就返回 nil，让该文件只按文件名参与。
+    private nonisolated static func contentText(for url: URL) -> String? {
+        if let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize), size > 20 * 1024 * 1024 {
+            return nil
+        }
+        switch FileRoute.resolve(for: url) {
+        case .pdf:
+            #if canImport(PDFKit)
+            return PDFTextExtractor.text(at: url, pageLimit: 8)
+            #else
+            return nil
+            #endif
+        case .archive, .book:
+            return nil
+        case .quickLook:
+            guard Self.plainTextExtensions.contains(url.pathExtension.lowercased()) else { return nil }
+            guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return nil }
+            return String(decoding: data.prefix(512 * 1024), as: UTF8.self)
+        }
+    }
+
+    /// 能当纯文本读的扩展名。未知扩展名不尝试解码，避免把二进制读成乱码再误命中。
+    private static let plainTextExtensions: Set<String> = [
+        "txt", "text", "md", "markdown", "rst", "log", "csv", "tsv", "json", "xml", "html", "htm"
+    ]
 
     // MARK: - 内部
 

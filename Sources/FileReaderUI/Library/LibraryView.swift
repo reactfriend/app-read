@@ -47,6 +47,11 @@ struct DirectoryView: View {
     @State private var infoTarget: LibraryStore.Item?
     @State private var sharePayload: SharePayload?
 
+    /// 全局搜索（文档 §5）：查询串、结果、以及丢弃过期结果的令牌
+    @State private var searchQuery = ""
+    @State private var searchHits: [SearchHit] = []
+    @State private var searchToken = 0
+
     init(directoryURL: URL?) {
         _store = State(initialValue: LibraryStore(directoryURL: directoryURL))
     }
@@ -54,7 +59,11 @@ struct DirectoryView: View {
     var body: some View {
         Group {
             if store.hasLoadedOnce {
-                content
+                if isSearching {
+                    searchResults
+                } else {
+                    content
+                }
             } else {
                 ProgressView()
                     .controlSize(.large)
@@ -63,6 +72,14 @@ struct DirectoryView: View {
         }
         .navigationTitle(store.title)
         .navigationBarTitleDisplayMode(store.isRootDirectory ? .large : .inline)
+        .searchable(
+            text: $searchQuery,
+            placement: .navigationBarDrawer(displayMode: .always),
+            prompt: "搜索文件名和内容"
+        )
+        .onChange(of: searchQuery) { _, query in
+            runSearch(query)
+        }
         .overlay {
             if store.isImporting {
                 ProgressView("正在导入…")
@@ -297,6 +314,72 @@ struct DirectoryView: View {
         .refreshable { store.reload() }
     }
 
+    // MARK: - 搜索（文档 §5）
+
+    private var isSearching: Bool {
+        !LibrarySearch.normalized(searchQuery).isEmpty
+    }
+
+    /// 输入停顿 250ms 再查：连续打字时不必每敲一个字就遍历一遍库，也避免 PDF 抽文本排队卡住输入。
+    private func runSearch(_ query: String) {
+        searchToken &+= 1
+        let token = searchToken
+        guard isSearching else {
+            searchHits = []
+            return
+        }
+        let store = self.store
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            guard token == searchToken else { return }
+            let hits = await Task.detached(priority: .userInitiated) { store.search(query) }.value
+            guard token == searchToken else { return }
+            searchHits = hits
+        }
+    }
+
+    private var searchResults: some View {
+        List {
+            if searchHits.isEmpty {
+                ContentUnavailableView {
+                    Label("没有找到", systemImage: "magnifyingglass")
+                } description: {
+                    Text("换个关键词试试。Office 文档、压缩包、电子书只按文件名搜")
+                }
+                .padding(.vertical, 24)
+            } else {
+                Section {
+                    ForEach(searchHits) { hit in
+                        if hit.isDirectory {
+                            NavigationLink {
+                                DirectoryView(directoryURL: hit.url)
+                            } label: {
+                                SearchHitRow(hit: hit)
+                            }
+                        } else {
+                            Button {
+                                openFile = LibraryStore.Item(
+                                    id: hit.url,
+                                    name: hit.name,
+                                    isDirectory: false,
+                                    modifiedAt: .distantPast,
+                                    byteSize: 0
+                                )
+                            } label: {
+                                SearchHitRow(hit: hit)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityHint("打开阅读")
+                        }
+                    }
+                } header: {
+                    Text("\(searchHits.count) 个结果")
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+    }
+
     // MARK: - 菜单
 
     @ViewBuilder
@@ -508,6 +591,40 @@ struct DirectoryView: View {
                 alertMessage = "撤销失败：\(error.localizedDescription)"
             }
         }
+    }
+}
+
+private struct SearchHitRow: View {
+
+    let hit: SearchHit
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 10) {
+                Image(systemName: hit.isDirectory ? "folder.fill" : "doc.text")
+                    .foregroundStyle(.tint)
+                Text(hit.name)
+                    .font(Tokens.textStyle(.body))
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+
+            // 同名文件很多时靠路径区分，所以位置一行始终显示
+            Text(hit.relativePath)
+                .font(Tokens.textStyle(.caption))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+
+            if let snippet = hit.snippet {
+                Text(snippet)
+                    .font(Tokens.textStyle(.caption))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            }
+        }
+        .padding(.vertical, 2)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(hit.isDirectory ? "文件夹 \(hit.name)" : "文件 \(hit.name)，位于 \(hit.relativePath)")
     }
 }
 
