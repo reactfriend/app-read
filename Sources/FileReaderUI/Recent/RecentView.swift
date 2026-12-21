@@ -150,8 +150,11 @@ public struct RecentView: View {
         descriptor.fetchLimit = 20
         let stored = (try? modelContext.fetch(descriptor)) ?? []
         let documents = documentsURL
-        rows = stored.map { row in
-            Row(
+        rows = stored.compactMap { row in
+            let fileURL = documents.appendingPathComponent(row.relativePath)
+            // 文件可能暂存在回收站：记录要留着（恢复后还能续读），但列表不显示打不开的行
+            guard FileManager.default.fileExists(atPath: fileURL.path) else { return nil }
+            return Row(
                 id: row.relativePath,
                 displayName: row.displayName,
                 lastOpenedAt: row.lastOpenedAt,
@@ -159,7 +162,7 @@ public struct RecentView: View {
                 progress: row.progress,
                 pageDescription: row.pageDescription,
                 progressDescription: row.progressDescription,
-                fileURL: documents.appendingPathComponent(row.relativePath)
+                fileURL: fileURL
             )
         }
     }

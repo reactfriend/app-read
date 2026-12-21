@@ -57,6 +57,15 @@ public final class ReaderSessionStore {
         save()
     }
 
+    /// 打开前读上次读到哪一页（文档 §5 续读）。
+    ///
+    /// 返回 `nil` 表示没有记录；调用方负责按 `document.pageCount` 夹取范围。
+    public func progress(for fileURL: URL) -> (pageIndex: Int, pageCount: Int)? {
+        let path = relativePath(of: fileURL)
+        guard !path.isEmpty, let row = recent(path) else { return nil }
+        return (row.lastPageIndex, row.pageCount)
+    }
+
     /// 翻页时调用。记录不存在会补一条（例如从最近阅读直接恢复进度）。
     public func updateProgress(fileURL: URL, pageIndex: Int, pageCount: Int) {
         let path = relativePath(of: fileURL)

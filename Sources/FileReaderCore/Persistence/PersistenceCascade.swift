@@ -105,22 +105,39 @@ public enum PersistenceCascade {
 
     // MARK: - 启动对账
 
+    /// 回收站里仍可恢复的路径。对账时这些记录要保住（`docs/BUG清单.md` B04）：
+    /// 文件只是进了 `.trash`，删掉记录等于「恢复」也回不到原进度。
+    public struct PreservedPath: Equatable, Sendable {
+        public let relativePath: String
+        public let isDirectory: Bool
+
+        public init(relativePath: String, isDirectory: Bool) {
+            self.relativePath = relativePath
+            self.isDirectory = isDirectory
+        }
+    }
+
     @discardableResult
     public static func reconcile(
         rootURL: URL,
         context: ModelContext,
+        preserving: [PreservedPath] = [],
         fileManager: FileManager = .default
     ) -> ReconcileResult {
         let existing = existingRelativePaths(under: rootURL, fileManager: fileManager)
 
+        func isPreserved(_ path: String) -> Bool {
+            preserving.contains { matches(path, key: $0.relativePath, isDirectory: $0.isDirectory) }
+        }
+
         var removedRecent = 0
-        for row in recents(in: context) where !existing.contains(row.relativePath) {
+        for row in recents(in: context) where !existing.contains(row.relativePath) && !isPreserved(row.relativePath) {
             context.delete(row)
             removedRecent += 1
         }
 
         var removedPending = 0
-        for row in pendings(in: context) where !existing.contains(row.relativePath) {
+        for row in pendings(in: context) where !existing.contains(row.relativePath) && !isPreserved(row.relativePath) {
             context.delete(row)
             removedPending += 1
         }

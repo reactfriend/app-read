@@ -21,6 +21,8 @@ struct PDFKitRepresentable: UIViewRepresentable {
     let background: UIColor
     let clearSelectionToken: Int
     let jump: PDFJump?
+    /// 首次渲染就定位到这一页（文档 §5 续读）；0 表示首页。
+    let initialPageIndex: Int
     let onTap: () -> Void
     let onSelectionChanged: (PDFSelection?, CGRect) -> Void
     /// 页码变化：最近阅读的进度靠它记录（文档 §5）。
@@ -33,6 +35,9 @@ struct PDFKitRepresentable: UIViewRepresentable {
         view.displayDirection = .vertical
         view.backgroundColor = background
         mode.apply(to: view)
+
+        // 续读：文档刚装上时 PDFView 的布局还没跑，先布局再跳页，否则 go(to:) 会被首次布局覆盖回第 1 页
+        context.coordinator.applyInitialPage(initialPageIndex, in: view)
 
         let tap = UITapGestureRecognizer(
             target: context.coordinator,
@@ -59,11 +64,13 @@ struct PDFKitRepresentable: UIViewRepresentable {
         if view.displayMode != mode.pdfDisplayMode { mode.apply(to: view) }
 
         context.coordinator.applyClearSelectionIfNeeded(token: clearSelectionToken, in: view)
+        context.coordinator.applyInitialPage(initialPageIndex, in: view)
         context.coordinator.applyJumpIfNeeded(jump, in: view)
     }
 
     func makeCoordinator() -> Coordinator {
         Coordinator(
+            initialPageIndex: initialPageIndex,
             onTap: onTap,
             onSelectionChanged: onSelectionChanged,
             onPageChanged: onPageChanged
@@ -81,15 +88,19 @@ struct PDFKitRepresentable: UIViewRepresentable {
         private var pageObserver: NSObjectProtocol?
         private var lastClearToken = 0
         private var lastJump: PDFJump?
-        private var lastPageIndex = -1
+        private var lastPageIndex: Int
         /// 首次 `PDFViewPageChanged` 由布局触发，不算用户翻页
         private var hasReceivedPageEvent = false
+        /// 续读只跳一次；`makeUIView` 与 `updateUIView` 谁先拿到可用文档都能补上
+        private var hasAppliedInitialPage = false
 
         init(
+            initialPageIndex: Int,
             onTap: @escaping () -> Void,
             onSelectionChanged: @escaping (PDFSelection?, CGRect) -> Void,
             onPageChanged: @escaping (Int, Int) -> Void
         ) {
+            self.lastPageIndex = initialPageIndex
             self.onTap = onTap
             self.onSelectionChanged = onSelectionChanged
             self.onPageChanged = onPageChanged
@@ -166,6 +177,16 @@ struct PDFKitRepresentable: UIViewRepresentable {
             // convert 得到的是含滚动偏移的视图坐标，正好用来定位 SwiftUI 浮层
             let rect = view.convert(selection.bounds(for: page), from: page)
             onSelectionChanged(selection, rect)
+        }
+
+        /// 续读定位：只做一次。页码为 0 或文档/目标页还没就绪时留到下一次 `updateUIView`，
+        /// 避免 SwiftUI 先渲染、`initialPageIndex` 后到位时永远停在首页。
+        func applyInitialPage(_ index: Int, in view: PDFView) {
+            guard !hasAppliedInitialPage, index > 0 else { return }
+            guard let document = view.document, let page = document.page(at: index) else { return }
+            hasAppliedInitialPage = true
+            view.layoutDocumentView()
+            view.go(to: page)
         }
 
         func applyClearSelectionIfNeeded(token: Int, in view: PDFView) {

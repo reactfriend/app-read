@@ -54,6 +54,17 @@ struct DirectoryView: View {
         }
         .navigationTitle(store.title)
         .navigationBarTitleDisplayMode(store.isRootDirectory ? .large : .inline)
+        .overlay {
+            if store.isImporting {
+                ProgressView("正在导入…")
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 16)
+                    .background(
+                        .regularMaterial,
+                        in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    )
+            }
+        }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Menu {
@@ -75,16 +86,15 @@ struct DirectoryView: View {
         ) { result in
             switch result {
             case .success(let urls):
-                let accessed = urls.map { url -> URL in
-                    _ = url.startAccessingSecurityScopedResource()
-                    return url
-                }
-                store.importFiles(from: accessed)
-                accessed.forEach { $0.stopAccessingSecurityScopedResource() }
-                if let message = store.errorMessage { alertMessage = message }
+                // 安全作用域访问由 LibraryStore 在后台复制期间整段持有；
+                // 这里不能再自己 stop，否则复制还没结束权限就没了（BUG清单 B05）
+                store.importFiles(from: urls)
             case .failure(let error):
                 alertMessage = "选择文件失败：\(error.localizedDescription)"
             }
+        }
+        .onChange(of: store.errorMessage) { _, message in
+            if let message { alertMessage = message }
         }
         .alert("新建文件夹", isPresented: $showNewFolder) {
             TextField("名称", text: $newFolderName)
@@ -222,6 +232,10 @@ struct DirectoryView: View {
     // MARK: - 删除
 
     /// 删除 = 移入回收站，30 天内可恢复，所以不再加确认弹窗。
+    ///
+    /// 这里**不级联删记录**（文档 §4.4：只有彻底删除才级联）：文件还在 `.trash`
+    /// 里的时候把进度删掉，恢复回来也回不到原来那一页。记录的清理交给
+    /// `RecycleBinView` 的单条删除 / 清空 / 30 天过期三处。
     private func moveToRecycleBin(_ item: LibraryStore.Item) {
         let relativePath = store.relativePath(of: item)
         do {
@@ -229,12 +243,6 @@ struct DirectoryView: View {
                 at: item.url,
                 isDirectory: item.isDirectory,
                 relativePath: relativePath
-            )
-            // 文件系统是真相：移入回收站就同步清掉最近阅读与待同步标记（文档 §4.4）
-            PersistenceCascade.remove(
-                relativePath: relativePath,
-                isDirectory: item.isDirectory,
-                context: modelContext
             )
             store.reload()
             notice = "已移入回收站，30 天内可在设置里恢复"

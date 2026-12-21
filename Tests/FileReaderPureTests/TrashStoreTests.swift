@@ -231,14 +231,35 @@ struct TrashStoreTests {
         let store = TrashStore(rootURL: root)
         let entry = try store.moveToTrash(at: file, isDirectory: false)
 
-        // 清单外的孤儿（模拟原子写失败或崩溃）
+        // 清单外的孤儿（模拟旧版本「先搬文件后写清单」留下的残局），时间早已超过宽限期
         let stray = store.trashURL.appendingPathComponent("stray.txt")
         try Data("orphan".utf8).write(to: stray)
+        try FileManager.default.setAttributes(
+            [.modificationDate: Date().addingTimeInterval(-3600)],
+            ofItemAtPath: stray.path
+        )
 
         let loaded = store.load()
 
         #expect(loaded.map(\.id) == [entry.id])
         #expect(FileManager.default.fileExists(atPath: stray.path) == false)
+    }
+
+    /// 刚出现的无主文件在宽限期内先留着，不能被立刻清掉（B01 的回滚窗口）。
+    @Test func freshOrphanSurvivesGracePeriod() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let file = try writeFile("kept.txt", in: root)
+        let store = TrashStore(rootURL: root)
+        _ = try store.moveToTrash(at: file, isDirectory: false)
+
+        let stray = store.trashURL.appendingPathComponent("fresh.txt")
+        try Data("just-written".utf8).write(to: stray)
+
+        _ = store.load()
+
+        #expect(FileManager.default.fileExists(atPath: stray.path))
     }
 
     @Test func corruptManifestIsBackedUpInsteadOfSweepingFiles() throws {
@@ -255,13 +276,70 @@ struct TrashStoreTests {
 
         let loaded = store.load()
 
-        #expect(loaded.isEmpty)
-        // 文件不能因为清单坏了就被删
+        // 文件还在，并且按磁盘重建出了一条可恢复的记录（显示名从 `UUID_原名` 反推）
         #expect(FileManager.default.fileExists(atPath: stored.path))
+        #expect(loaded.map(\.name) == ["keep.txt"])
         // 坏清单改名留存
-        #expect(FileManager.default.fileExists(atPath: store.trashURL.appendingPathComponent("manifest.json").path) == false)
         let names = try FileManager.default.contentsOfDirectory(atPath: store.trashURL.path)
         #expect(names.contains { $0.hasPrefix("manifest.corrupt-") })
+        // 重建后的清单已经能正常读
+        #expect(store.load().count == 1)
+    }
+
+    /// B02：清单丢失时不能清空回收站，要按文件名反推出可恢复的条目。
+    @Test func missingManifestRebuildsEntriesInsteadOfDeletingFiles() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let file = try writeFile("report.pdf", in: root)
+        let folder = root.appendingPathComponent("资料", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let inside = try writeFile("note.txt", in: folder)
+
+        let store = TrashStore(rootURL: root)
+        _ = try store.moveToTrash(at: file, isDirectory: false, relativePath: "report.pdf")
+        _ = try store.moveToTrash(at: inside, isDirectory: false, relativePath: "资料/note.txt")
+
+        // 清单被人为删掉（备份恢复只回来一半、或写清单前崩溃）
+        let manifest = store.trashURL.appendingPathComponent("manifest.json")
+        try FileManager.default.removeItem(at: manifest)
+
+        let loaded = store.load()
+
+        #expect(Set(loaded.map(\.name)) == ["report.pdf", "note.txt"])
+        #expect(FileManager.default.fileExists(atPath: manifest.path))
+        // 原目录未知 → 恢复落到根目录
+        #expect(loaded.first { $0.name == "note.txt" }?.originalRelativePath == "note.txt")
+    }
+
+    /// B01：搬文件失败时清单要回滚，文件必须原地不动。
+    @Test func moveFailureRollsBackManifestAndKeepsFile() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let file = try writeFile("important.txt", in: root)
+        let store = TrashStore(rootURL: root, fileManager: MoveFailingFileManager())
+
+        #expect(throws: TrashError.self) {
+            try store.moveToTrash(at: file, isDirectory: false)
+        }
+        #expect(FileManager.default.fileExists(atPath: file.path))
+
+        let reader = TrashStore(rootURL: root)
+        #expect(reader.load().isEmpty)
+        let trashNames = try FileManager.default.contentsOfDirectory(atPath: reader.trashURL.path)
+        #expect(!trashNames.contains { $0.hasSuffix("important.txt") })
+    }
+
+    @Test func storedNameParsesBackToDisplayName() {
+        let id = UUID()
+        let parsed = TrashStore.parseStoredName("\(id.uuidString)_年度 报告_v2.pdf")
+        #expect(parsed.id == id)
+        #expect(parsed.displayName == "年度 报告_v2.pdf")
+
+        let fallback = TrashStore.parseStoredName("not-a-uuid.txt")
+        #expect(fallback.id == nil)
+        #expect(fallback.displayName == "not-a-uuid.txt")
     }
 
     @Test func manifestStoresISO8601Dates() throws {
@@ -298,5 +376,13 @@ struct TrashStoreTests {
         // 因此只验证目录确实建出来了；这一项只在 Apple 平台上可观测。
         #expect(FileManager.default.fileExists(atPath: store.trashURL.path))
         #endif
+    }
+}
+
+/// 只让 `moveItem` 失败，其余文件操作照常——用来验证清单回滚路径。
+private final class MoveFailingFileManager: FileManager {
+
+    override func moveItem(at srcURL: URL, to dstURL: URL) throws {
+        throw CocoaError(.fileWriteUnknown)
     }
 }

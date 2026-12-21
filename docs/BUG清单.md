@@ -1,0 +1,204 @@
+# FileReader Bug 清单
+
+- 基线：`b54a3bb`（工作区 clean，含拆分后的 `FileReaderPure` 层）
+- 取证方式：源码逐处走查（行号可回到原文件核对）+ Windows 本机 `swift test` 纯逻辑层 71 例实跑
+- 未覆盖：UI 层未在 iOS 真机/模拟器运行（本机无 Xcode）。标 ⚠️ 的条目属「代码级可判定、未实机复现」，其余均可由现有单测或纯逻辑层补测验证
+- 分级：**P0** 数据丢失或核心承诺失效；**P1** 用户可感知的流程断裂；**P2** 边界、健壮性与体验瑕疵
+
+## 修复进度（2026-12-21）
+
+按优先级先做 P0，全部落码；纯逻辑层用临时目录实测，UI 层受 Windows 无 iOS SDK 限制，只做到语法解析。
+
+| 编号 | 状态 | 代码位置 | 验证 |
+|---|---|---|---|
+| B01 | 已修 | `TrashStore.moveToTrash` 改为「先写清单 → 再搬文件 → 失败回滚」 | 纯层实测：`moveFailureRollsBackManifestAndKeepsFile` |
+| B02 | 已修 | `TrashStore.load` 的 `.missing` / `.corrupt` 分支改为按文件名重建，不再清空 | 纯层实测：`missingManifestRebuildsEntriesInsteadOfDeletingFiles`、`corruptManifestIsBackedUpInsteadOfSweepingFiles` |
+| B03 | 已修 | `PDFKitRepresentable` 增 `initialPageIndex`；`PDFReaderView.load` 读 `progress(for:)` 并夹取范围 | 源码 + 语法解析，未编译/未实机 |
+| B04 | 已修 | `LibraryView` 删除不再级联；`reconcile` 支持 `preserving:`；过期清理才级联 | 源码 + 语法解析，未编译/未实机 |
+| B05 | 已修 | `LibraryStore.importFiles` 改为后台复制 + `isImporting` 进度；安全作用域覆盖整段复制 | 源码 + 语法解析，未编译/未实机 |
+| B23 | 已修（并入 B05） | 体积读取回退到 `totalFileAllocatedSize`，复制后再按落盘字节复核 | 未单测（依赖 UI 层） |
+
+同时新增孤儿清扫宽限期 60 秒：`sweepOrphans` 只清创建超过宽限期的无主文件，给写清单/搬文件之间的中断留回滚窗口。
+
+
+---
+
+## A. 数据安全（P0）
+
+### B01 回收站「先移文件、后写清单」，写清单失败即永久删除
+
+- 位置：`Sources/FileReaderPure/Trash/TrashStore.swift:153-176`、`:321-332`、`:366-378`
+- 事实：第 154 行先 `moveItem` 把文件搬进 `.trash`，第 175 行才 `persist(entries)`。`persist` 失败会抛 `.moveFailed`（:372 / :377）。
+- 后果：此时文件已离开原位置，却不在清单里；`LibraryView` 收到错误只弹「移入回收站失败」，用户以为没删成，实际文件已经不在原处。下一次 `load()`（打开回收站或下次启动）走 `sweepOrphans`，把这个「孤儿」直接 `removeItem` —— **本该保留 30 天的文件被瞬间真删**。
+- 同源风险：进程在 154 与 175 之间被杀（后台被系统回收、崩溃）也落到同一状态。
+- 修法：
+  1. 先 `persist` 一条 pending 条目（`storedName` 已定），再 `moveItem`；失败则删条目回滚。
+  2. `sweepOrphans` 加宽限期：只清理 `contentModificationDate` 早于 60 秒的文件，给崩溃窗口留缓冲。
+  3. `persist` 失败时至少要尝试 `moveItem` 搬回原路径，并如实提示。
+
+### B02 `manifest.json` 丢失 = 整个回收站被清空
+
+- 位置：`TrashStore.swift:98-102`
+- 事实：`load()` 遇到 `.missing` 直接 `sweepOrphans(known: [])`，等于删掉 `.trash` 下所有非 `manifest*` 文件。
+- 后果：清单文件被误删、备份恢复只回来一半、或 B01 的写入失败导致清单迟迟没生成时，用户所有待恢复文件一次性真删，且没有任何提示。
+- 修法：清单缺失时**不清扫**，改为扫描目录、按 `UUID_原名` 反推条目重建清单（`originalRelativePath` 未知就先落到根目录，UI 标「原位置未知」）。清扫只应发生在清单完好、能确认哪些是孤儿时。
+
+### B03 续读不生效：进度只写不读
+
+- 位置：`Sources/FileReaderUI/Reader/PDFKitRepresentable.swift:17-27`、`Sources/FileReaderUI/Reader/PDFReaderView.swift:349`
+- 事实：`PDFKitRepresentable` 的入参只有 `document / mode / background / clearSelectionToken / jump`，**没有初始页**；`load` 里只调 `markOpened(pageCount:)`，不读 `lastPageIndex` 去 `go(to:)`。
+- 后果：最近阅读能显示「第 N 页」，点进去永远从第 1 页开始；`ReaderSessionStore` 存的进度成了只写不读的死数据。
+- 修法：`PDFKitRepresentable` 增 `initialPageIndex`，`makeUIView` 里 `view.go(to:)` 后再 `layoutDocumentView()`；coordinator 的「首次回调不记录」基线改成初始页，避免刚打开就把进度重置成 0。
+
+### B04 删除即抹掉阅读进度与待保存标记（违反 §4.4）
+
+- 位置：`Sources/FileReaderUI/Library/LibraryView.swift`（删除分支调 `PersistenceCascade.remove`）
+- 事实：走「移入回收站」路径时同步把 SwiftData 的最近阅读记录和 `PendingAnnotationSync` 一起删掉。
+- 后果：规格 §4.4 明确「只有彻底删除才级联」，现在删进回收站就丢进度。恢复文件后进度、待保存标记都回不来，用户会认为「恢复」是假的。
+- 修法：移入回收站不动持久化记录；`purge` 单条、`purgeAll`、`purgeExpired` 三处才级联删除。`PersistenceCascade.reconcile` 已经按「文件是否存在」对账，文件在 `.trash` 里也不会被误清（`.trash` 是隐藏目录，不在库扫描范围内）。
+
+### B05 大文件导入同步阻塞主线程
+
+- 位置：`Sources/FileReaderUI/State/LibraryStore.swift:107-154`
+- 事实：`importFiles` 在调用线程（主线程）里同步做体积校验、空间预检、`copyItem`、逐个入库，多选 200 项 × 500MB 时主线程持续无响应。
+- 后果：界面冻结、转圈不动；超过系统阈值会被 watchdog 以 `0x8badf00d` 杀掉，且杀掉时可能留下半个文件。规格 §5 要求导入有进度，现在没有。
+- 修法：复制放到 `Task.detached`（或 `DispatchQueue` 串行队列），主线程只更新进度与结果；`startAccessingSecurityScopedResource` 必须在整个复制周期内有效，不能在进入异步前就 `stop`。
+
+---
+
+## B. 关键功能缺口（P1）
+
+### B06 手绘没有入口
+
+- 位置：`Sources/FileReaderCore/PDF/PDFAnnotationController.swift:113`（`addInk`）、`Sources/FileReaderUI/Reader/AnnotationToolbar.swift:32-42`
+- 事实：Controller 实现了 `addInk(...)`，工具条只有高亮 / 下划线 / 删除线 / 评论四个按钮，全仓库无调用点。
+- 影响：规格 §6.2 的手绘批注是「有实现、用户摸不到」。
+- 修法：工具条加「手绘」，进入画笔态后由 `PDFView` 上的 `UIPanGestureRecognizer` 采集路径点，交给 `addInk`。
+
+### B07 签名没有入口
+
+- 位置：同上，`addSignature`（`:145`）
+- 事实：签名图层的插入能力已实现，UI 无任何按钮或面板。
+- 修法：工具条加「签名」，先做手写签名画板（`PKCanvasView` 或自绘 Path），确认后调 `addSignature`。
+
+### B08 文件级显示设置改名/移动即丢失
+
+- 位置：`Sources/FileReaderUI/State/SettingsStore.swift:24-55`（`overrides[fileURL.path]`）、`PersistenceCascade.rekey`
+- 事实：文件级覆盖以**绝对路径**为键；`rekey` 只迁移 SwiftData 记录，不迁移 `UserDefaults` 里的覆盖项。彻底删除或回收站过期后也没有清理逻辑。
+- 后果：改名或移动后，这本书的字号/主题/亮度回到全局默认；同时 `UserDefaults` 里持续堆积失效路径。
+- 修法：键改成相对库根路径（与最近阅读一致），改走 `rekey`；`purge` 时顺手删掉对应覆盖。
+
+### B09 导入同名文件没有「替换」流程
+
+- 位置：`LibraryStore.importFiles`（同名一律走 `FileNaming.uniqueName` 递增）
+- 事实：规格 §5 要求同名时询问「替换 / 保留两者」；实现直接生成「名称 1.pdf」。
+- 后果：用户以为覆盖了旧版本，实际库里多出一份，旧文件还在。
+
+### B10 没有搜索
+
+- 规格 §5 要求全局搜索（文件名 + 内容）。当前 `LibraryView` 无搜索入口，`LibraryStore` 无检索方法。
+
+### B11 没有多选与批量操作
+
+- 规格 §5 要求多选后批量删除 / 移动。当前所有操作都是单行 swipe 或长按菜单。
+
+### B12 没有排序切换
+
+- 位置：`LibraryStore.swift:92-95`（固定名称升序）
+- 规格 §5 要求按名称 / 修改时间 / 大小切换，并记住选择。
+
+### B13 没有撤销栈
+
+- 规格 §4.2 明确撤销 10 条（删除、移动、改名、新建文件夹）。当前无任何撤销实现，`ImportLimits.undoStackDepth` 定义了却没人用。
+
+### B14 没有 ZIP 解压
+
+- 规格 §5 要求识别 `.zip` 并提供「解压到当前文件夹」；当前 ZIP 只会被当普通文件复制进库，点开走 QuickLook。
+
+### B15 没有收件箱
+
+- 规格 §5 的收件箱（其他 App 通过「用 FileReader 打开」送进来的文件先进收件箱再决定去向）整条未实现；`Info.plist` / `DocumentGroup` 侧也没有承接入口。
+
+### B16 根目录 30 条上限未实现
+
+- 规格 §5 限制根目录最多 30 项并提示归档到文件夹。`LibraryStore` 无对应校验，`ImportLimits` 也无该常量。
+
+### B17 加密 PDF 没有解锁入口
+
+- 位置：`PDFReaderView` 打开失败分支（只提示「无法打开」）
+- 事实：`PDFDocument.isLocked` 未处理，用户输入密码的路径不存在。
+- 修法：`isLocked` 时弹密码输入，`unlock(withPassword:)` 成功后继续。
+
+---
+
+## C. 格式与阅读体验（P2）
+
+### B18 EPUB / MOBI / AZW3 能导入但打不开
+
+- 位置：`Sources/FileReaderPure/Format/FileRoute.swift`、`UnsupportedFormatView`
+- 事实：导入用 `.item` 放行，路由把这三类都判为不支持，落到「暂不支持」页。
+- 后果：用户能把电子书拖进来，却在书库里点不开，且没有任何导入前的拦截提示。
+- 修法：短期在导入后立刻提示「该格式暂不支持阅读，仅可预览/分享」；长期按规格 §9 接 EPUB 渲染。
+
+### B19 TXT 只走 QuickLook，没有阅读体验
+
+- 事实：TXT 有独立路由判断，但最终仍进 `QuickLookReaderView`。字号、主题、亮度、进度全部不生效，规格 §9 对 TXT 的要求（分页、字号、进度）未落地。
+
+### B20 阅读器没有页码、跳页与目录
+
+- 位置：`PDFReaderView` 工具条（返回 / 批注显隐 / 设置 / 批注列表）
+- 事实：规格 §10 要求底部显示「当前页 / 总页」并支持跳页、PDF 大纲目录。当前两者都没有，长文档只能一路滑。
+
+### B21 保存批注后会把「显示批注」强制打开
+
+- 位置：`PDFAnnotationController.save`（`:289-308`）先 `restoreHiddenAnnotations()`，再 `isAnnotationDisplayEnabled = true`
+- 事实：隐藏态是用户手动设的；保存后 UI 状态被改回显示。
+- 后果：读者习惯隐藏批注看书，每次保存退出再进来，页面又满是高亮。
+- 修法：保存前恢复显示（PDFKit 写回的必要条件），保存后按保存前的可见性重新 `setAnnotationsHidden`，并同步工具条标题。
+
+### B22 最近阅读的行不会因外部删除而自愈
+
+- 位置：`RecentView.reload`（只读持久化记录）、`RootTabView.launch`（启动时 `reconcile` 一次）
+- 事实：App 运行中被「文件」App 或 iCloud 删掉的文件，会一直在最近阅读里显示，点进去才提示不存在并清理。
+- 修法：`RecentView` 出现时（`.task` / `scenePhase == .active`）调一次 `PersistenceCascade.reconcile` 再 reload。
+
+### B23 体积上限在 `fileSize` 读不到时形同失效
+
+- 位置：`LibraryStore.swift:126-127`、`:201`
+- 事实：`fileSize` 为 `nil`（iCloud 未下载的占位文件、部分安全作用域 URL）时按 `0` 处理，`validateFileSize(0)` 必然通过。
+- 后果：>500MB 的文件绕过校验被复制进沙盒，可能撞上空间预检失败或写到一半失败。
+- 修法：读不到体积时改用 `totalFileAllocatedSize` / `fileAllocatedSize`，仍读不到就按「未知体积」放行但在复制后复查实际字节数，超限则删除并提示。
+
+---
+
+## D. 查过、确认不是 bug 的点（避免重复排查）
+
+| 点 | 结论 |
+|---|---|
+| 移动到自身或子孙目录 | `MoveTargetPicker` 在数据源层就 `FolderIndex.folders(..., excluding: [movingURL])` 排除，`FileOperator.move` 还有兜底 |
+| 保存前批注被隐藏导致写不回 | `save` 里先 `restoreHiddenAnnotations()`，符合 §6.4 |
+| 回收站「彻底删除」误调 moveToTrash | `RecycleBinView` 走的是 `purge`，单条与清空都有二次确认 |
+| 剩余天数边界 | `ceil` 口径写死，恰好到点为 0（「今天到期」），`TrashStoreTests` 覆盖 |
+| 文件夹被复制 | `FileOperator.duplicate` 对目录直接拒绝，菜单也不给文件夹「复制」 |
+| 改后缀 | 只提示「可能导致文件无法打开」，不阻止，符合既定口径 |
+| `.trash` 被 iCloud 备份 | 建目录时已设 `isExcludedFromBackup`，测试覆盖（非 Apple 平台只断言目录存在） |
+
+---
+
+## E. 建议修复顺序
+
+1. **B01 + B02**（回收站两条，成对改：先写清单再搬文件 + 清单缺失不清扫）—— 唯一会真丢用户数据的一组，先用纯逻辑层单测锁死（临时目录即可复现，Windows 可跑）
+2. **B03 + B04**（续读跳转 + 回收站不级联）—— 用户最容易察觉的「说好的功能没生效」
+3. **B05**（导入移出主线程）
+4. **B06 / B07 / B17**（手绘、签名、密码 PDF）—— 补入口，不动底层
+5. **B08 / B09 / B12 / B13**（键改相对路径、替换确认、排序、撤销）
+6. **B10 / B11 / B14 / B15 / B16**（搜索、多选、ZIP、收件箱、30 条上限）
+7. **B18–B23**（格式与体验，按版本排）
+
+## F. 哪些能在 Windows 上直接验证
+
+| 条目 | 验证方式 |
+|---|---|
+| B01、B02、B23 | 纯逻辑层，临时目录写 XCTest 即可，`pwsh -File scripts/test-pure.ps1` 能跑 |
+| B04、B08、B13 | 需要先把级联/键映射逻辑从 UI 下沉到 `FileReaderPure` 或 Core，才能脱离 iOS 测 |
+| B03、B05、B06、B07、B17、B21、B22 | 必须真机或模拟器（PDFKit / SwiftUI 行为），本机只能做到「代码级判定」 |

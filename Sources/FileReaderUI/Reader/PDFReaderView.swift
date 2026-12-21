@@ -36,6 +36,8 @@ public struct PDFReaderView: View {
     /// `PDFAnnotationController` 不是可观察对象：批注显隐变化后靠这个令牌让工具条重算标题
     @State private var chromeRevision = 0
     @State private var pageCount = 0
+    /// 续读起点：打开时从旁挂记录取，夹在有效页范围内，交给 `PDFKitRepresentable` 首帧定位
+    @State private var initialPageIndex = 0
 
     // 划选态：选区 + 选区在 PDFView 视图坐标里的矩形（用来定位浮动工具条）
     @State private var selection: PDFSelection?
@@ -85,6 +87,7 @@ public struct PDFReaderView: View {
                 background: UIColor(palette.background),
                 clearSelectionToken: clearSelectionToken,
                 jump: jump,
+                initialPageIndex: initialPageIndex,
                 onTap: {
                     // 有选区时不切换工具条：这一次点击属于文本选择，不是唤出工具栏
                     guard selection == nil else { return }
@@ -345,6 +348,10 @@ public struct PDFReaderView: View {
         self.settings = loaded
 
         pageCount = document.pageCount
+        // 续读（文档 §5）：先取上次页码并夹到有效范围，再交给首帧定位；
+        // 没有记录时保持 0，等价于从头读。
+        let saved = store.progress(for: fileURL)?.pageIndex ?? 0
+        initialPageIndex = min(max(saved, 0), max(document.pageCount - 1, 0))
         // 只刷新页数、不动页码：打开等于把上次进度清零会让「最近阅读」丢掉位置
         store.markOpened(fileURL: fileURL, pageCount: document.pageCount)
         // 打开时消费一次：上次崩溃留下的标记只提示、不提供恢复（文档 §6.3）

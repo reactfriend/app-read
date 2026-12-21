@@ -42,7 +42,7 @@ public struct RootTabView: View {
         // 长期在前台挂着也不留过期垃圾：每次回到前台再按 30 天规则清一次
         .onChange(of: scenePhase) { _, phase in
             if phase == .active, isReady {
-                _ = TrashStore(rootURL: documentsURL).purgeExpired()
+                purgeExpiredTrash(TrashStore(rootURL: documentsURL))
             }
         }
     }
@@ -56,13 +56,36 @@ public struct RootTabView: View {
         guard !isReady else { return }
 
         let documents = documentsURL
+        let trash = TrashStore(rootURL: documents)
 
-        // 1. 文档 §4.3：回收站惰性清理
-        _ = TrashStore(rootURL: documents).purgeExpired()
+        // 1. 文档 §4.3：回收站惰性清理；过期 = 真删，连带清掉它的记录
+        purgeExpiredTrash(trash)
 
-        // 2. 文档 §4.4：文件系统是真相，库里指向已消失文件的记录要清掉
-        _ = PersistenceCascade.reconcile(rootURL: documents, context: modelContext)
+        // 2. 文档 §4.4：文件系统是真相。仍在回收站里的文件不算「消失」，
+        //    记录要留着，否则恢复回来就丢了读到第几页（BUG清单 B04）
+        let restorable = trash.load().map {
+            PersistenceCascade.PreservedPath(
+                relativePath: $0.originalRelativePath,
+                isDirectory: $0.isDirectory
+            )
+        }
+        _ = PersistenceCascade.reconcile(
+            rootURL: documents,
+            context: modelContext,
+            preserving: restorable
+        )
 
         isReady = true
+    }
+
+    /// 过期项是永久删除，必须级联；仅仅「移入回收站」不级联。
+    private func purgeExpiredTrash(_ store: TrashStore) {
+        for entry in store.purgeExpired() {
+            PersistenceCascade.remove(
+                relativePath: entry.originalRelativePath,
+                isDirectory: entry.isDirectory,
+                context: modelContext
+            )
+        }
     }
 }

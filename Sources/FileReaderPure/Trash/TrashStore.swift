@@ -63,6 +63,9 @@ public enum RestoreOutcome: Equatable, Sendable {
 
 public struct TrashStore {
 
+    /// 孤儿清扫的宽限期：无主文件先留 60 秒，给写入中断留回滚窗口。
+    static let orphanGracePeriod: TimeInterval = 60
+
     public let rootURL: URL
     public let retentionDays: Int
 
@@ -90,20 +93,29 @@ public struct TrashStore {
 
     /// 读取回收站。
     ///
-    /// 双向对账：
-    /// - 清单有、文件不在 → 剔除条目
-    /// - 文件在、清单没有（原子写失败或崩溃导致）→ 删除该文件，因为它没有原路径，无法恢复
-    ///
-    /// 清单本身解不开时**不扫目录**，先把坏清单改名备份，避免把可抢救的文件当成孤儿删掉。
+    /// 对账口径（`docs/BUG清单.md` B01 / B02）：
+    /// - 清单有、文件不在 → 剔除条目；
+    /// - 清单缺失或损坏 → **不删任何文件**，按目录里的文件名重建清单
+    ///   （`UUID_原名` 能反推回显示名，原目录未知就落到根目录，恢复时由 UI 提示）；
+    /// - 只有清单完好时才清扫「文件在、清单没有」的孤儿，且只清创建超过
+    ///   `orphanGracePeriod` 的，给写入中断留一个可回滚窗口。
     public func load() -> [TrashEntry] {
         switch decodeManifest() {
         case .missing:
-            sweepOrphans(known: [])
-            return []
+            let rebuilt = rebuildEntriesFromDirectory()
+            if !rebuilt.isEmpty {
+                try? persist(rebuilt)
+            }
+            return rebuilt
 
         case .corrupt:
+            // 先留存坏清单，再按文件名重建：文件是用户的东西，不能因为索引坏了就删
             backUpCorruptManifest()
-            return []
+            let rebuilt = rebuildEntriesFromDirectory()
+            if !rebuilt.isEmpty {
+                try? persist(rebuilt)
+            }
+            return rebuilt
 
         case .ok(let entries):
             let alive = entries.filter { entry in
@@ -135,6 +147,11 @@ public struct TrashStore {
     // MARK: - 删除（移入回收站）
 
     /// 把文件库里的一项移进回收站。`relativePath` 由调用方按「相对根目录」给出。
+    ///
+    /// 顺序是 **先写清单、后搬文件**（`docs/BUG清单.md` B01）：
+    /// 清单写失败时文件原地不动，用户重试即可；搬文件失败则回滚清单。
+    /// 若反过来先搬后写，一旦写清单失败或进程被杀，文件就会变成「清单外的孤儿」，
+    /// 下次 `load()` 清扫时被真删——说好的 30 天保留当场失效。
     @discardableResult
     public func moveToTrash(
         at url: URL,
@@ -150,29 +167,37 @@ public struct TrashStore {
         let stored = "\(id.uuidString)_\(name)"
         let destination = trashURL.appendingPathComponent(stored, isDirectory: isDirectory)
 
-        do {
-            try fileManager.moveItem(at: url, to: destination)
-        } catch {
-            throw TrashError.moveFailed(error.localizedDescription)
-        }
-
         let entry = TrashEntry(
             id: id,
             originalRelativePath: relativePath ?? name,
             name: name,
             isDirectory: isDirectory,
             deletedAt: now,
-            byteSize: byteSize(at: destination, isDirectory: isDirectory),
+            byteSize: byteSize(at: url, isDirectory: isDirectory),
             storedName: stored
         )
 
-        // 先把新条目写进清单，再做孤儿清扫，否则刚移进来的文件会被当成孤儿删掉
+        // 1. 先落清单。清单坏了先备份并按磁盘重建，避免重建时把老文件当孤儿清掉
         if case .corrupt = decodeManifest() {
             backUpCorruptManifest()
         }
         var entries = readEntries()
+        if entries.isEmpty, case .missing = decodeManifest() {
+            entries = rebuildEntriesFromDirectory()
+        }
         entries.insert(entry, at: 0)
         try persist(entries)
+
+        // 2. 再搬文件；失败就把刚才那条回滚掉
+        do {
+            try fileManager.moveItem(at: url, to: destination)
+        } catch {
+            var rollback = entries
+            rollback.removeAll { $0.id == entry.id }
+            try? persist(rollback)
+            throw TrashError.moveFailed(error.localizedDescription)
+        }
+
         sweepOrphans(known: entries.map(\.storedName))
         return entry
     }
@@ -318,6 +343,9 @@ public struct TrashStore {
     }
 
     /// 删除回收站目录里不在清单中的文件（`manifest*` 除外）。
+    ///
+    /// 只清创建超过 `orphanGracePeriod` 的：写入中断留在这里的文件还有机会被
+    /// `load()` 的重建逻辑接管，不能刚落盘就判死刑。
     private func sweepOrphans(known: [String]) {
         var isDir: ObjCBool = false
         guard fileManager.fileExists(atPath: trashURL.path, isDirectory: &isDir), isDir.boolValue else {
@@ -325,10 +353,55 @@ public struct TrashStore {
         }
         let whitelist = Set(known)
         let names = (try? fileManager.contentsOfDirectory(atPath: trashURL.path)) ?? []
+        let cutoff = Date().addingTimeInterval(-Self.orphanGracePeriod)
         for name in names {
             if name.hasPrefix("manifest") || whitelist.contains(name) { continue }
-            try? fileManager.removeItem(at: trashURL.appendingPathComponent(name))
+            let url = trashURL.appendingPathComponent(name)
+            let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?
+                .contentModificationDate ?? .distantPast
+            guard modified < cutoff else { continue }
+            try? fileManager.removeItem(at: url)
         }
+    }
+
+    /// 按 `.trash` 里的实际文件名重建条目。
+    ///
+    /// 存储名格式是 `UUID_原名`，所以即使清单丢了也能还原显示名与删除时间；
+    /// 原目录无从得知时落到根目录，恢复结果由 UI 提示「原位置未知」。
+    private func rebuildEntriesFromDirectory() -> [TrashEntry] {
+        var isDir: ObjCBool = false
+        guard fileManager.fileExists(atPath: trashURL.path, isDirectory: &isDir), isDir.boolValue else {
+            return []
+        }
+        let names = (try? fileManager.contentsOfDirectory(atPath: trashURL.path)) ?? []
+        var rebuilt: [TrashEntry] = []
+        for name in names where !name.hasPrefix("manifest") {
+            let url = trashURL.appendingPathComponent(name)
+            var itemIsDirectory: ObjCBool = false
+            guard fileManager.fileExists(atPath: url.path, isDirectory: &itemIsDirectory) else { continue }
+            let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?
+                .contentModificationDate ?? Date()
+            let parsed = Self.parseStoredName(name)
+            rebuilt.append(TrashEntry(
+                id: parsed.id ?? UUID(),
+                originalRelativePath: parsed.displayName,
+                name: parsed.displayName,
+                isDirectory: itemIsDirectory.boolValue,
+                deletedAt: modified,
+                byteSize: byteSize(at: url, isDirectory: itemIsDirectory.boolValue),
+                storedName: name
+            ))
+        }
+        return rebuilt.sorted { $0.deletedAt > $1.deletedAt }
+    }
+
+    /// `UUID_原名` → `(UUID?, 原名)`；解析不出来就整串当名字，至少不丢文件。
+    static func parseStoredName(_ storedName: String) -> (id: UUID?, displayName: String) {
+        let parts = storedName.split(separator: "_", maxSplits: 1, omittingEmptySubsequences: false)
+        guard parts.count == 2, let id = UUID(uuidString: String(parts[0])), !parts[1].isEmpty else {
+            return (nil, storedName)
+        }
+        return (id, String(parts[1]))
     }
 
     private func storedURL(for entry: TrashEntry) -> URL {
