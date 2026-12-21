@@ -22,6 +22,10 @@ jobs:
           swift-version: "6.0"
       - name: swift test（FileReaderPure）
         run: swift test --parallel
+      # 冒烟：在真实文件系统上跑完「导入→改名→移动→回收站→搜索→批量→撤销」，
+      # 与 unit test 不同路径（真的建文件、真的搬目录），失败即退出非 0
+      - name: harness（端到端脚本）
+        run: swift run FileReaderHarness
 
   # 完整用例：SwiftData / PDFKit / SwiftUI 需要 Apple SDK，只能跑在 macOS runner 上
   full:

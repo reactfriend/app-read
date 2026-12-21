@@ -1,0 +1,70 @@
+# XcodeGen 工程描述（可选工具：brew install xcodegen && xcodegen generate）
+#
+# 目的：让「在 Mac 上跑起来」只剩两条命令，不必手工在 Xcode 里点新建 target、
+# 挑文件、配 Bundle Resources（那一步最容易漏掉 PrivacyInfo.xcprivacy）。
+#
+# 用法（macOS）：
+#   xcodegen generate
+#   xcodebuild -project FileReader.xcodeproj -scheme FileReader \
+#     -destination 'platform=iOS Simulator,name=iPhone 16' build
+#   # 或者直接 open FileReader.xcodeproj 按 ⌘R
+#
+# 未验证声明：本文件在 Windows 上编写，没有在 macOS + Xcode 上实跑过。
+# 首次在 Mac 上执行时若报签名/团队信息缺失，把 DEVELOPMENT_TEAM 填成你自己的 Team ID。
+
+name: FileReader
+options:
+  bundleIdPrefix: local.filereader
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    # 未签名的模拟器构建不需要 Team；真机调试时填上你的 Team ID
+    CODE_SIGN_STYLE: Automatic
+
+packages:
+  FileReaderKit:
+    path: .
+
+targets:
+  FileReader:
+    type: application
+    platform: iOS
+    sources:
+      - path: App
+    dependencies:
+      - package: FileReaderKit
+        product: FileReaderUI
+      - package: FileReaderKit
+        product: FileReaderCore
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: 文件阅读
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        # 文档 §5 收件箱：其他 App 通过「用 FileReader 打开」送进来的文件
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: 文档
+            LSHandlerRank: Alternate
+            LSItemContentTypes:
+              - com.adobe.pdf
+              - public.plain-text
+              - public.zip-archive
+              - org.idpf.epub-container
+              - public.data
+        LSSupportsOpeningDocumentsInPlace: true
+        UIFileSharingEnabled: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: local.filereader.app
+        TARGETED_DEVICE_FAMILY: "1,2"
+        GENERATE_INFOPLIST_FILE: NO
+        # PrivacyInfo.xcprivacy 必须进 Copy Bundle Resources，否则上架报 ITMS-91053
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor

@@ -26,6 +26,13 @@ var targets: [Target] = [
         name: "FileReaderPureTests",
         dependencies: ["FileReaderPure"],
         path: "Tests/FileReaderPureTests"
+    ),
+    // 可执行的实测入口：在真实文件系统上跑完「导入 → 改名 → 移动 → 回收站 → 搜索 → 批量 → 撤销」，
+    // 不依赖 SwiftUI，所以 Windows / Linux 也能真跑（见 scripts/run-harness.ps1）。
+    .executableTarget(
+        name: "FileReaderHarness",
+        dependencies: ["FileReaderPure"],
+        path: "Sources/FileReaderHarness"
     )
 ]
 

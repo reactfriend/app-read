@@ -42,10 +42,20 @@ app-read/
 
 ## 运行方式
 
-1. macOS + Xcode 26（Swift 6.2）。先 `swift test` 跑两个测试 target。
-2. 新建 iOS App target（最低 iOS 17），把 `App/` 加入 target，链接 `FileReaderUI`。
-3. **确认 `App/PrivacyInfo.xcprivacy` 在该 target 的 Copy Bundle Resources 里**——漏了就是 ITMS-91053。
+**本地能跑的部分（Windows 也能跑，已实测）**
+
+- 单元：`pwsh -NoProfile -File scripts/test-pure.ps1`（130 例）
+- 端到端：`pwsh -NoProfile -File scripts/run-harness.ps1`（50 项检查，真实文件系统上跑完导入→改名→移动→回收站→搜索→批量→撤销，退出码可直接当冒烟门槛）
+- 这两个都只覆盖 `FileReaderPure`；SwiftUI / PDFKit 不在 Windows 的可执行范围内。
+
+**完整 App（需要 macOS + Xcode 26 / Swift 6.2）**
+
+1. `swift test` 跑两个测试 target（Pure + Core）。
+2. 生成工程：`xcodegen generate`（`project.yml` 已写好 App target、文档类型与 `Info.plist`），或手工新建 iOS App target（最低 iOS 17）后把 `App/` 加入并链接 `FileReaderUI`。
+3. **确认 `App/PrivacyInfo.xcprivacy` 在 Copy Bundle Resources 里**——漏了就是 ITMS-91053。
 4. 真机验证按规格 §13.4 V1–V9 逐条执行。
+
+`project.yml` 由 XcodeGen 使用，属于「未验证」产物：它在 Windows 上写的，没在 Mac 上跑过；首次执行若报 Team 缺失，填上自己的 `DEVELOPMENT_TEAM` 即可。
 
 ## 测试
 
