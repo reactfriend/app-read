@@ -38,6 +38,16 @@ public struct PDFReaderView: View {
     @State private var pageCount = 0
     /// 续读起点：打开时从旁挂记录取，夹在有效页范围内，交给 `PDFKitRepresentable` 首帧定位
     @State private var initialPageIndex = 0
+    /// 当前页：签名落在这一页；翻页时由 `onPageChanged` 同步
+    @State private var currentPageIndex = 0
+
+    /// 手绘模式（文档 §6.2）：开启后页面上的拖拽变成笔迹，不再滚动
+    @State private var isInking = false
+    @State private var showSignaturePad = false
+
+    /// 加密 PDF（文档 §13.3 验证边界）：先解锁再渲染，密码错留在面板内重试
+    @State private var lockedDocument: PDFDocument?
+    @State private var showPasswordPrompt = false
 
     // 划选态：选区 + 选区在 PDFView 视图坐标里的矩形（用来定位浮动工具条）
     @State private var selection: PDFSelection?
@@ -59,15 +69,28 @@ public struct PDFReaderView: View {
                 content(document: document, controller: controller, settings: settings)
             } else {
                 ContentUnavailableView(
-                    "无法打开",
-                    systemImage: "doc.questionmark",
-                    description: Text("这个 PDF 可能已损坏或被密码保护")
+                    lockedDocument == nil ? "无法打开" : "需要密码",
+                    systemImage: lockedDocument == nil ? "doc.questionmark" : "lock.doc",
+                    description: Text(lockedDocument == nil
+                        ? "这个 PDF 可能已损坏"
+                        : "这个 PDF 受密码保护，输入密码后可继续阅读")
                 )
             }
         }
         .background(Color.black.ignoresSafeArea())
         .task { prepare() }
         .onDisappear { brightness.restore() }
+        .sheet(isPresented: $showPasswordPrompt) {
+            PasswordPromptView(
+                fileName: fileURL.lastPathComponent,
+                onUnlock: { unlock($0) },
+                onCancel: {
+                    showPasswordPrompt = false
+                    dismiss()
+                }
+            )
+            .presentationDetents([.height(280)])
+        }
     }
 
     // MARK: - 主体
@@ -88,7 +111,10 @@ public struct PDFReaderView: View {
                 clearSelectionToken: clearSelectionToken,
                 jump: jump,
                 initialPageIndex: initialPageIndex,
+                isInking: isInking,
                 onTap: {
+                    // 手绘模式下不弹工具条：这一下点在捕获层上本来也到不了这里，兜底防误开
+                    guard !isInking else { return }
                     // 有选区时不切换工具条：这一次点击属于文本选择，不是唤出工具栏
                     guard selection == nil else { return }
                     withAnimation(.easeInOut(duration: 0.18)) { showToolbar.toggle() }
@@ -100,7 +126,11 @@ public struct PDFReaderView: View {
                     }
                 },
                 onPageChanged: { index, total in
+                    currentPageIndex = index
                     recordProgress(pageIndex: index, pageCount: total)
+                },
+                onInkFinished: { strokes, index in
+                    addInk(strokes, pageIndex: index, controller: controller)
                 }
             )
             .ignoresSafeArea()
@@ -157,6 +187,16 @@ public struct PDFReaderView: View {
                     session?.recordEdit(fileURL: fileURL, deleted: deleted)
                 }
             )
+        }
+        .sheet(isPresented: $showSignaturePad) {
+            SignaturePadView(
+                onCancel: { showSignaturePad = false },
+                onFinish: { image in
+                    showSignaturePad = false
+                    addSignature(image, controller: controller)
+                }
+            )
+            .presentationDetents([.large])
         }
         .alert("添加评论", isPresented: Binding(
             get: { commentTarget != nil },
@@ -229,6 +269,28 @@ public struct PDFReaderView: View {
             toolbarButton("批注列表", systemImage: "list.bullet.rectangle") {
                 showAnnotationList = true
             }
+
+            // 手绘 / 签名收进菜单：工具条已有 5 个按钮，再平铺会挤掉保存
+            Menu {
+                Button {
+                    toggleInking()
+                } label: {
+                    Label(isInking ? "结束手绘" : "手绘", systemImage: isInking ? "checkmark.circle" : "pencil.tip")
+                }
+                Button {
+                    isInking = false
+                    clearSelection()
+                    showSignaturePad = true
+                } label: {
+                    Label("手写签名", systemImage: "signature")
+                }
+            } label: {
+                Image(systemName: isInking ? "pencil.tip.crop.circle.fill" : "pencil.tip.crop.circle")
+                    .font(Tokens.textStyle(.body))
+                    .frame(width: Tokens.minHitTarget, height: Tokens.minHitTarget)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel(isInking ? "结束手绘" : "标记")
 
             toolbarButton(
                 annotationsVisible ? "隐藏批注" : "显示批注",
@@ -325,6 +387,45 @@ public struct PDFReaderView: View {
         clearSelection()
     }
 
+    /// 手绘开关：开启时收起选区、把工具条钉在屏幕上，否则用户没有出口能关掉它。
+    private func toggleInking() {
+        isInking.toggle()
+        showToolbar = true
+        if isInking {
+            clearSelection()
+            notice = "手绘模式：直接在页面上书写，写完点工具条的「标记」→「结束手绘」"
+        } else {
+            notice = nil
+        }
+    }
+
+    private func addInk(_ strokes: [InkStroke], pageIndex: Int, controller: PDFAnnotationController) {
+        guard !strokes.isEmpty, let document, let page = document.page(at: pageIndex) else { return }
+        guard controller.addInk(strokes: strokes, on: page, color: .systemRed) != nil else { return }
+        tally.added += 1
+        session?.recordEdit(fileURL: fileURL, added: 1)
+    }
+
+    /// 签名插在当前页右下角内侧：不提供拖拽摆放（V1 范围），位置固定但保证不压到页边。
+    private func addSignature(_ image: UIImage, controller: PDFAnnotationController) {
+        guard let document, let page = document.page(at: currentPageIndex) else { return }
+        let pageBounds = page.bounds(for: .mediaBox)
+        let width = min(180, pageBounds.width * 0.45)
+        let ratio = image.size.width > 0 ? image.size.height / image.size.width : 0.35
+        let height = min(max(width * ratio, 32), 96)
+        let rect = CGRect(
+            x: pageBounds.maxX - width - 24,
+            y: pageBounds.minY + 24,
+            width: width,
+            height: height
+        )
+        controller.addSignature(image: image, at: rect, on: page)
+        tally.added += 1
+        session?.recordEdit(fileURL: fileURL, added: 1)
+        showToolbar = true
+        notice = "签名已插入第 \(currentPageIndex + 1) 页"
+    }
+
     /// 清选区：递增 token 让 PDFView 执行 clearSelection()，同时收起浮动工具条。
     private func clearSelection() {
         clearSelectionToken += 1
@@ -342,6 +443,26 @@ public struct PDFReaderView: View {
 
     private func load(_ store: ReaderSessionStore) {
         guard let document = PDFDocument(url: fileURL) else { return }
+        // 加密文档：PDFDocument 能建出来但内容是锁的，直接渲染是白页，先要密码
+        if document.isLocked {
+            lockedDocument = document
+            showPasswordPrompt = true
+            return
+        }
+        activate(document, store: store)
+    }
+
+    /// 解锁成功返回 true，面板据此收起；失败留在面板内提示，不丢用户已输入的密码。
+    private func unlock(_ password: String) -> Bool {
+        guard let locked = lockedDocument, let store = session else { return false }
+        guard locked.unlock(withPassword: password) else { return false }
+        lockedDocument = nil
+        showPasswordPrompt = false
+        activate(locked, store: store)
+        return true
+    }
+
+    private func activate(_ document: PDFDocument, store: ReaderSessionStore) {
         self.document = document
         self.controller = PDFAnnotationController(document: document)
         let loaded = settingsStore.settings(for: fileURL)
@@ -352,15 +473,16 @@ public struct PDFReaderView: View {
         // 没有记录时保持 0，等价于从头读。
         let saved = store.progress(for: fileURL)?.pageIndex ?? 0
         initialPageIndex = min(max(saved, 0), max(document.pageCount - 1, 0))
+        currentPageIndex = initialPageIndex
         // 只刷新页数、不动页码：打开等于把上次进度清零会让「最近阅读」丢掉位置
         store.markOpened(fileURL: fileURL, pageCount: document.pageCount)
         // 打开时消费一次：上次崩溃留下的标记只提示、不提供恢复（文档 §6.3）
-        // 打开时消费一次：上次崩溃留下的标记只提示、不恢复（文档 §6.3）
         notice = store.consumeCrashNotice(for: fileURL)
     }
 
     private func recordProgress(pageIndex: Int, pageCount total: Int) {
         pageCount = total
+        currentPageIndex = pageIndex
         session?.updateProgress(fileURL: fileURL, pageIndex: pageIndex, pageCount: total)
     }
 

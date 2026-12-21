@@ -155,6 +155,8 @@ struct RecycleBinView: View {
     @State private var entries: [TrashEntry] = []
     @State private var pendingPurge: TrashEntry?
     @State private var confirmEmpty = false
+    /// 彻底删除后顺手清掉文件级阅读设置，别留死键（BUG 清单 B08）
+    @State private var settingsStore = SettingsStore()
     /// 失败才弹 alert；恢复、清空这类成功反馈走提示条
     @State private var message: String?
     @State private var notice: String?
@@ -303,6 +305,7 @@ struct RecycleBinView: View {
                 isDirectory: entry.isDirectory,
                 context: modelContext
             )
+            settingsStore.removeOverrides(relativePath: entry.originalRelativePath)
             reload()
             notice = "已彻底删除「\(name)」"
         } catch let error as TrashError {
@@ -322,6 +325,7 @@ struct RecycleBinView: View {
                     isDirectory: item.isDirectory,
                     context: modelContext
                 )
+                settingsStore.removeOverrides(relativePath: item.relativePath)
             }
             notice = "已清空 \(count) 项"
             reload()

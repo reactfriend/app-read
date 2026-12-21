@@ -417,8 +417,10 @@ public final class SignaturePDFAnnotation: PDFAnnotation {
         defer { context.restoreGState() }
 
         guard let cgImage = Self.cgImage(from: image) else { return }
-        // PDF 坐标系 y 轴向上，直接用 bounds 会上下颠倒
+        // PDF 坐标系 y 轴向上，CGImage 绘制按 y 轴向下，先就地翻转再画，否则签名是倒的
         context.translateBy(x: bounds.minX, y: bounds.minY)
+        context.translateBy(x: 0, y: bounds.size.height)
+        context.scaleBy(x: 1, y: -1)
         context.draw(cgImage, in: CGRect(origin: .zero, size: bounds.size))
     }
 

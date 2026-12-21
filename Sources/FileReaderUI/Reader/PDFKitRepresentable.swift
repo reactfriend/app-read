@@ -23,13 +23,17 @@ struct PDFKitRepresentable: UIViewRepresentable {
     let jump: PDFJump?
     /// 首次渲染就定位到这一页（文档 §5 续读）；0 表示首页。
     let initialPageIndex: Int
+    /// 手绘模式：为 true 时页面上盖一层透明捕获层，滚动与划选都被它接管（文档 §6.2）。
+    let isInking: Bool
     let onTap: () -> Void
     let onSelectionChanged: (PDFSelection?, CGRect) -> Void
     /// 页码变化：最近阅读的进度靠它记录（文档 §5）。
     let onPageChanged: (Int, Int) -> Void
+    /// 手绘结束：一笔（可能含多点）与落笔页页码，由上层转成 `PDFAnnotation`。
+    let onInkFinished: ([InkStroke], Int) -> Void
 
     func makeUIView(context: Context) -> PDFView {
-        let view = PDFView()
+        let view = InkHostingPDFView()
         view.document = document
         view.autoScales = true
         view.displayDirection = .vertical
@@ -48,7 +52,22 @@ struct PDFKitRepresentable: UIViewRepresentable {
         view.addGestureRecognizer(tap)
 
         context.coordinator.bind(view: view)
+
+        // 手绘捕获层：平时不接触摸（滚动、划选照旧），进手绘模式才接管。
+        let ink = InkCaptureView(frame: view.bounds)
+        ink.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        ink.isUserInteractionEnabled = false
+        ink.onPan = { [weak coordinator = context.coordinator] gesture in
+            coordinator?.handleInkPan(gesture)
+        }
+        view.addSubview(ink)
+        // PDFView 会在后续布局里插自己的滚动视图，靠 layoutSubviews 把捕获层顶到最上面
+        view.inkLayerView = ink
+        context.coordinator.inkView = ink
+
         context.coordinator.onPageChanged = onPageChanged
+        context.coordinator.onInkFinished = onInkFinished
+        context.coordinator.setInking(isInking)
         // 首次布局会自己发一次 PDFViewPageChanged，当成「用户翻页」会把上次进度冲成第 1 页；
         // 页数由 `PDFReaderView.load` 从 PDFDocument 直接取，这里不主动上报。
         return view
@@ -58,6 +77,8 @@ struct PDFKitRepresentable: UIViewRepresentable {
         context.coordinator.onTap = onTap
         context.coordinator.onSelectionChanged = onSelectionChanged
         context.coordinator.onPageChanged = onPageChanged
+        context.coordinator.onInkFinished = onInkFinished
+        context.coordinator.setInking(isInking)
 
         if view.document !== document { view.document = document }
         if view.backgroundColor != background { view.backgroundColor = background }
@@ -73,7 +94,8 @@ struct PDFKitRepresentable: UIViewRepresentable {
             initialPageIndex: initialPageIndex,
             onTap: onTap,
             onSelectionChanged: onSelectionChanged,
-            onPageChanged: onPageChanged
+            onPageChanged: onPageChanged,
+            onInkFinished: onInkFinished
         )
     }
 
@@ -82,6 +104,12 @@ struct PDFKitRepresentable: UIViewRepresentable {
         var onTap: () -> Void
         var onSelectionChanged: (PDFSelection?, CGRect) -> Void
         var onPageChanged: (Int, Int) -> Void
+        var onInkFinished: ([InkStroke], Int) -> Void
+
+        /// 手绘捕获层由 `makeUIView` 装上，只弱引用，避免和 PDFView 之间形成环
+        weak var inkView: InkCaptureView?
+        private var inkPage: PDFPage?
+        private var inkPointsInPage: [CGPoint] = []
 
         private weak var pdfView: PDFView?
         private var observer: NSObjectProtocol?
@@ -98,12 +126,14 @@ struct PDFKitRepresentable: UIViewRepresentable {
             initialPageIndex: Int,
             onTap: @escaping () -> Void,
             onSelectionChanged: @escaping (PDFSelection?, CGRect) -> Void,
-            onPageChanged: @escaping (Int, Int) -> Void
+            onPageChanged: @escaping (Int, Int) -> Void,
+            onInkFinished: @escaping ([InkStroke], Int) -> Void
         ) {
             self.lastPageIndex = initialPageIndex
             self.onTap = onTap
             self.onSelectionChanged = onSelectionChanged
             self.onPageChanged = onPageChanged
+            self.onInkFinished = onInkFinished
         }
 
         deinit {
@@ -201,6 +231,112 @@ struct PDFKitRepresentable: UIViewRepresentable {
             guard let page = view.document?.page(at: jump.pageIndex) else { return }
             view.go(to: jump.bounds, on: page)
         }
+
+        // MARK: - 手绘（文档 §6.2）
+
+        /// 开关捕获层：关掉时顺手清掉未完成的一笔，避免预览线残留在页面上。
+        func setInking(_ on: Bool) {
+            guard let inkView else { return }
+            inkView.isUserInteractionEnabled = on
+            if on {
+                inkView.superview?.bringSubviewToFront(inkView)
+                return
+            }
+            inkPage = nil
+            inkPointsInPage.removeAll()
+            inkView.previewPoints = []
+        }
+
+        /// 拖拽一笔：点位在捕获层里画预览，同时换算成页坐标交给上层建注解。
+        /// 只在单页内成笔；跨页拖拽按落笔页截断，避免注解 bounds 跨页失真。
+        func handleInkPan(_ gesture: UIPanGestureRecognizer) {
+            guard let view = pdfView, let inkView else { return }
+            let locationInView = gesture.location(in: view)
+
+            switch gesture.state {
+            case .began:
+                inkPage = view.page(for: locationInView, nearest: true)
+                inkPointsInPage.removeAll()
+                inkView.previewPoints = []
+            case .changed:
+                guard let page = inkPage else { return }
+                inkPointsInPage.append(view.convert(locationInView, to: page))
+                inkView.previewPoints.append(inkView.convert(locationInView, from: view))
+            case .ended, .cancelled, .failed:
+                let points = inkPointsInPage
+                let page = inkPage
+                inkPage = nil
+                inkPointsInPage.removeAll()
+                inkView.previewPoints = []
+                guard gesture.state == .ended, points.count > 1,
+                      let page, let document = view.document else { return }
+                let index = document.index(for: page)
+                guard index != NSNotFound else { return }
+                onInkFinished([InkStroke(points: points)], index)
+            default:
+                break
+            }
+        }
+    }
+}
+
+/// `PDFView` 子类：PDFView 的文档视图是内部滚动视图，会在布局时插到自己子视图栈里，
+/// 把我们的手绘捕获层压到下面。这里每次布局都把捕获层重新钉在最上层、并跟随 bounds。
+final class InkHostingPDFView: PDFView {
+
+    weak var inkLayerView: UIView?
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard let inkLayerView, inkLayerView.superview === self else { return }
+        if inkLayerView.frame != bounds { inkLayerView.frame = bounds }
+        bringSubviewToFront(inkLayerView)
+    }
+}
+
+/// 手绘捕获层：盖在 `PDFView` 上的透明 UIView，只负责收拖拽与画未完成的一笔。
+///
+/// 单独成类而不是给 `PDFView` 加手势，是因为 PDFView 内部的滚动视图会把拖拽当成滚动，
+/// 手势竞争赢不了；用一层透明视图接管最省事，也保证手绘模式下不会误滚动。
+final class InkCaptureView: UIView {
+
+    var onPan: ((UIPanGestureRecognizer) -> Void)?
+
+    /// 正在画的一笔，坐标为本视图坐标；置空即清除预览。
+    var previewPoints: [CGPoint] = [] {
+        didSet { setNeedsDisplay() }
+    }
+
+    private let pan = UIPanGestureRecognizer()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        isOpaque = false
+        isMultipleTouchEnabled = false
+        pan.maximumNumberOfTouches = 1
+        pan.addTarget(self, action: #selector(handlePan))
+        addGestureRecognizer(pan)
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+    }
+
+    @objc private func handlePan(_ gesture: UIPanGestureRecognizer) {
+        onPan?(gesture)
+    }
+
+    override func draw(_ rect: CGRect) {
+        guard previewPoints.count > 1 else { return }
+        let path = UIBezierPath()
+        path.move(to: previewPoints[0])
+        for point in previewPoints.dropFirst() { path.addLine(to: point) }
+        path.lineWidth = 2
+        path.lineCapStyle = .round
+        path.lineJoinStyle = .round
+        UIColor.systemRed.setStroke()
+        path.stroke()
     }
 }
 

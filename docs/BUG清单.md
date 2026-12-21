@@ -17,6 +17,13 @@
 | B04 | 已修 | `LibraryView` 删除不再级联；`reconcile` 支持 `preserving:`；过期清理才级联 | 源码 + 语法解析，未编译/未实机 |
 | B05 | 已修 | `LibraryStore.importFiles` 改为后台复制 + `isImporting` 进度；安全作用域覆盖整段复制 | 源码 + 语法解析，未编译/未实机 |
 | B23 | 已修（并入 B05） | 体积读取回退到 `totalFileAllocatedSize`，复制后再按落盘字节复核 | 未单测（依赖 UI 层） |
+| B06 | 已修 | 工具条「标记」菜单 →「手绘」；`InkHostingPDFView` 顶层捕获层采点，按页坐标调 `addInk` | 源码 + 语法解析，未编译/未实机 |
+| B07 | 已修 | 「标记」菜单 →「手写签名」；`SignaturePadView` 归一化笔画渲染 600×220 PNG，插入当前页右下角 | 源码 + 语法解析，未编译/未实机 |
+| B17 | 已修 | `load` 判 `isLocked` → `PasswordPromptView` → `unlock(withPassword:)` 后继续 `activate` | 源码 + 语法解析，未编译/未实机 |
+| B08 | 已修 | 键改库内相对路径；启动时迁移旧的绝对键；改名/移动 `rekey`；purge/清空 `removeOverrides` | 纯层实测（`SettingsScope` 7 例）；UI 侧接线仅语法解析 |
+
+同时修 `SignaturePDFAnnotation.draw`：PDF 坐标 y 轴向上，原实现未翻转 CGImage，签名会上下颠倒。B06 的手绘是矢量描边，不受此影响。
+
 
 同时新增孤儿清扫宽限期 60 秒：`sweepOrphans` 只清创建超过宽限期的无主文件，给写清单/搬文件之间的中断留回滚窗口。
 

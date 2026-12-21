@@ -24,6 +24,8 @@ struct DirectoryView: View {
     @Environment(\.modelContext) private var modelContext
 
     @State private var store: LibraryStore
+    /// 文件级阅读设置：改名/移动后要跟着文件走（BUG 清单 B08）
+    @State private var settingsStore = SettingsStore()
 
     @State private var isImporting = false
     @State private var showNewFolder = false
@@ -268,6 +270,7 @@ struct DirectoryView: View {
                     isDirectory: item.isDirectory,
                     context: modelContext
                 )
+                settingsStore.rekey(from: item.url, to: renamed)
             }
         } catch let error as FileOperationError {
             alertMessage = error.message
@@ -291,6 +294,7 @@ struct DirectoryView: View {
                     isDirectory: item.isDirectory,
                     context: modelContext
                 )
+                settingsStore.rekey(from: item.url, to: moved)
             }
             if moved.lastPathComponent != item.name {
                 notice = "目标位置已有同名文件，已改名为「\(moved.lastPathComponent)」"
