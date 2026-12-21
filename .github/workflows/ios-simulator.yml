@@ -1,0 +1,145 @@
+# 在云端 macOS 上真的把 App 编译出来、装进 iOS 模拟器、启动并截图。
+#
+# 为什么需要它：本机是 Windows，没有 Xcode / iOS SDK / 模拟器，SwiftUI + PDFKit +
+# SwiftData 这一层在这里既不能编译也不能运行。这个 workflow 把「编译 + 启动 +
+# 截图」搬到 GitHub 的 macos-15 runner 上，产物是 shots/*.png，可以直接下载看效果。
+#
+# 用法：把仓库推到 GitHub（私有仓库也行），push 到 master/main 自动触发；
+# 也可以在 Actions 页面点 “Run workflow” 手动触发。
+#
+# 首次运行很可能在「编译到模拟器」这一步失败——UI 层和 EPUB 子包从未在真实
+# Xcode 下编译过。失败时下载 artifacts 里的 build.log，里面是完整的 xcodebuild 日志。
+
+name: ios-simulator
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ios-simulator-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-shoot:
+    name: 编译 + 模拟器 + 截图
+    runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      SCHEME: FileReader
+      BUNDLE_ID: local.filereader.app
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 选 Xcode 并打印版本
+        run: |
+          sudo xcode-select -s /Applications/Xcode.app
+          xcodebuild -version
+          xcrun simctl list runtimes
+
+      - name: 生成 Xcode 工程（XcodeGen）
+        run: |
+          brew install xcodegen
+          xcodegen generate
+          ls -d *.xcodeproj
+
+      - name: 编译到 iOS 模拟器
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -project FileReader.xcodeproj \
+            -scheme "$SCHEME" \
+            -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            2>&1 | tee build.log
+          ls -d build/Build/Products/Debug-iphonesimulator/*.app
+
+      - name: 启动模拟器并安装 App
+        id: sim
+        run: |
+          set -euo pipefail
+          UDID=$(xcrun simctl list devices available --json | python3 -c '
+          import json, sys
+          data = json.load(sys.stdin)["devices"]
+          for runtime in sorted(data):
+              if "iOS" not in runtime:
+                  continue
+              for device in data[runtime]:
+                  if device["name"].startswith("iPhone"):
+                      print(device["udid"])
+                      raise SystemExit
+          raise SystemExit("没有可用的 iPhone 模拟器")
+          ')
+          echo "UDID=$UDID" >> "$GITHUB_ENV"
+          echo "选中模拟器 $UDID"
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b
+          APP_PATH=$(ls -d build/Build/Products/Debug-iphonesimulator/*.app | head -1)
+          xcrun simctl install "$UDID" "$APP_PATH"
+          xcrun simctl launch "$UDID" "$BUNDLE_ID"
+          sleep 8
+          mkdir -p shots
+          xcrun simctl io "$UDID" screenshot shots/01-首页.png
+
+      - name: 塞入示例文件后重新截图
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          DATA=$(xcrun simctl get_app_container "$UDID" "$BUNDLE_ID" data)
+          DOCS="$DATA/Documents"
+          mkdir -p "$DOCS"
+          # 用 python 生成一个最小但合法的 PDF（列表只读文件名和大小，但也别塞坏文件）
+          python3 - "$DOCS/示例文档.pdf" <<'PY'
+          import sys
+          objects = [
+              b"<</Type/Catalog/Pages 2 0 R>>",
+              b"<</Type/Pages/Kids[3 0 R]/Count 1>>",
+              b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Contents 4 0 R"
+              b"/Resources<</Font<</F1 5 0 R>>>>>>",
+          ]
+          stream = b"BT /F1 24 Tf 72 760 Td (FileReader sample PDF) Tj ET"
+          objects.append(b"<</Length %d>>stream\n" % len(stream) + stream + b"\nendstream")
+          objects.append(b"<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>")
+          out = bytearray(b"%PDF-1.4\n")
+          offsets = []
+          for index, body in enumerate(objects, start=1):
+              offsets.append(len(out))
+              out += b"%d 0 obj\n" % index + body + b"\nendobj\n"
+          xref = len(out)
+          out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objects) + 1)
+          for offset in offsets:
+              out += b"%010d 00000 n \n" % offset
+          out += (b"trailer\n<</Size %d/Root 1 0 R>>\nstartxref\n%d\n%%%%EOF\n"
+                  % (len(objects) + 1, xref))
+          open(sys.argv[1], "wb").write(bytes(out))
+          PY
+          printf '第一行示例文本。\n用于确认列表能识别 TXT 并进入阅读页。\n' > "$DOCS/示例笔记.txt"
+          xcrun simctl terminate "$UDID" "$BUNDLE_ID" || true
+          xcrun simctl launch "$UDID" "$BUNDLE_ID"
+          sleep 6
+          xcrun simctl io "$UDID" screenshot shots/02-文件列表.png
+          ls -l "$DOCS"
+
+      - name: 上传截图与编译日志
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: simulator-shots
+          path: |
+            shots/*.png
+            build.log
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: 失败时定位首条错误
+        if: failure()
+        run: |
+          echo "===== 编译/运行错误摘要 ====="
+          grep -nE "error:|BUILD FAILED|The following build commands failed" build.log | head -40 || \
+            echo "build.log 里没有 error:，检查上面步骤的输出"

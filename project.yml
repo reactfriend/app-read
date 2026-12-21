@@ -38,6 +38,12 @@ targets:
     platform: iOS
     sources:
       - path: App
+        # Info.plist 由 info.path 接管，xcprivacy 显式作为资源加一次，避免重复引用
+        excludes:
+          - "Info.plist"
+          - "PrivacyInfo.xcprivacy"
+      - path: App/PrivacyInfo.xcprivacy
+        buildPhase: resources
     dependencies:
       - package: FileReaderKit
         product: FileReaderUI
@@ -73,3 +79,21 @@ targets:
         GENERATE_INFOPLIST_FILE: NO
         # PrivacyInfo.xcprivacy 必须进 Copy Bundle Resources，否则上架报 ITMS-91053
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+
+# 显式生成共享 scheme：XcodeGen 默认不产出 scheme 时，xcodebuild -scheme FileReader 会找不到，
+# CI 里的 ios-simulator.yml 依赖这个 scheme 名。
+schemes:
+  FileReader:
+    build:
+      targets:
+        FileReader: all
+    run:
+      config: Debug
+    test:
+      config: Debug
+    profile:
+      config: Release
+    analyze:
+      config: Debug
+    archive:
+      config: Release

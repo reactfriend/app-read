@@ -54,12 +54,44 @@ app-read/
 - 端到端：`pwsh -NoProfile -File scripts/run-harness.ps1`（69 项检查，真实文件系统上跑完导入→改名→移动→回收站→搜索→批量→撤销→收件箱→EPUB 续读，退出码可直接当冒烟门槛）
 - 这两个都只覆盖 `FileReaderPure`；SwiftUI / PDFKit 不在 Windows 的可执行范围内。
 
-**完整 App（需要 macOS + Xcode 26 / Swift 6.2）**
+**完整 App（必须有 macOS —— Windows 上无解）**
 
-1. `swift test` 跑两个测试 target（Pure + Core）。
-2. 生成工程：`xcodegen generate`（`project.yml` 已写好 App target、文档类型、`Info.plist`，并链接 iOS-only 子包 `Packages/FileReaderEPUB`），或手工新建 iOS App target（最低 iOS 17）后把 `App/` 加入并链接 `FileReaderUI`、`FileReaderEPUB`。
-3. **确认 `App/PrivacyInfo.xcprivacy` 在 Copy Bundle Resources 里**——漏了就是 ITMS-91053。
-4. 真机验证按规格 §13.4 V1–V9 逐条执行。
+Windows 没有 iOS SDK，也没有模拟器，SwiftUI / PDFKit / SwiftData 在这里既不能编译也不能运行，换工具链或加虚拟机都补不上。要看到真实界面只有三条路：
+
+| 方式 | 成本 | 能得到什么 |
+| --- | --- | --- |
+| ① GitHub Actions 的 macOS runner | 免费额度内 0 元 | 自动编译 + 启动模拟器 + 截图（`shots/*.png`），不用买设备 |
+| ② 按小时租云 Mac | 小时级计费 | 一台真 Mac，完整 Xcode，可以自己点 |
+| ③ 本地 Mac | 一次性购机 | 同上，长期最省 |
+
+### ① GitHub Actions 自动编译 + 模拟器截图（先试这条）
+
+`.github/workflows/ios-simulator.yml` 已经写好：
+
+1. 在 GitHub 建仓库（私有即可），然后 `git remote add origin <url>` + `git push -u origin master`。
+2. push 自动触发；也能在 Actions 页面点 **Run workflow** 手动跑。
+3. 跑完下载产物 `simulator-shots`：`01-首页.png`（冷启动空态）、`02-文件列表.png`（塞入示例 PDF / TXT 后）、`build.log`。
+
+首次运行很可能在「编译到模拟器」这一步失败——UI 层和 EPUB 子包从没在真实 Xcode 下编译过，CI 也从未触发过。`build.log` 末尾的「失败时定位首条错误」会列出首条 `error:`，按它逐条修即可，这条链路现在就是唯一的真实编译信号。
+
+计费：私有仓库的 macOS 分钟数按 10 倍抵扣免费额度（一次构建约 5–10 分钟），公开仓库不计费；以 GitHub 官方计费说明为准。
+
+### ② 租云 Mac
+
+按小时计费的 macOS 云主机（MacinCloud、Scaleway Apple Silicon、国内云 Mac 等，量级约每小时几元到几十元，以各家官网现价为准）。登录后就是一台真 Mac：
+
+```
+xcodegen generate
+open FileReader.xcodeproj     # 选 iPhone 模拟器，⌘R
+```
+
+### ③ 本地 Mac
+
+1. `swift test` 跑测试；`xcodegen generate` 出工程，或手工新建 iOS App target（最低 iOS 17）后把 `App/` 加入并链接 `FileReaderUI`、`FileReaderEPUB`。
+2. **确认 `App/PrivacyInfo.xcprivacy` 在 Copy Bundle Resources 里**——漏了就是 ITMS-91053。
+3. 真机验证按规格 §13.4 V1–V9 逐条执行。
+
+> 已知债：`swift test` 整包在 macOS 上会失败，因为 `ReaderView`、`RootTabView` 直接引用 iOS-only 的 `PDFReaderView` / `QuickLookReaderView`，这些视图没有 `#if os(iOS)` 守卫。`tests.yml` 的 macOS job 因此只编译 `FileReaderCore`；补上守卫后才能恢复整包 `swift test`（含 CoreTests 22 例）。
 
 `project.yml` 由 XcodeGen 使用，属于「未验证」产物：它在 Windows 上写的，没在 Mac 上跑过；首次执行若报 Team 缺失，填上自己的 `DEVELOPMENT_TEAM` 即可。
 
