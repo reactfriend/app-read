@@ -61,6 +61,10 @@ struct DirectoryView: View {
     @State private var batchMoveURLs: [URL]?
     @State private var showBatchRename = false
 
+    /// ZIP 解压（文档 §5）：进度盒存在即表示正在解压，取消按钮直接打它
+    @State private var unzipProgress: ArchiveProgressBox?
+    @State private var unzippingItem: LibraryStore.Item?
+
     static let selectionSpace = "library.selection"
 
     init(directoryURL: URL?) {
@@ -107,6 +111,21 @@ struct DirectoryView: View {
                         .regularMaterial,
                         in: RoundedRectangle(cornerRadius: 16, style: .continuous)
                     )
+            } else if let progress = unzipProgress {
+                VStack(spacing: 12) {
+                    ProgressView()
+                        .controlSize(.large)
+                    Text("正在解压「\(unzippingItem?.name ?? "")」")
+                        .font(Tokens.textStyle(.footnote))
+                    Button("取消", role: .cancel) { progress.cancel() }
+                        .font(Tokens.textStyle(.footnote))
+                }
+                .padding(.horizontal, 24)
+                .padding(.vertical, 20)
+                .background(
+                    .regularMaterial,
+                    in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+                )
             }
         }
         .toolbar {
@@ -819,12 +838,62 @@ struct DirectoryView: View {
         }
     }
 
+    // MARK: - ZIP 解压（文档 §5）
+
+    /// 解压到当前目录下与包同名的文件夹；重名就走「名称 1」。
+    /// 失败或取消只回收本次新建的目录，不会连带删掉用户已有的同名文件夹。
+    private func unzip(_ item: LibraryStore.Item) {
+        #if canImport(ZIPFoundation)
+        guard unzipProgress == nil else { return }
+
+        let folderName = ArchiveExtraction.destinationFolderName(
+            for: item.name,
+            existing: store.items.map(\.name)
+        )
+        let destination = store.directoryURL.appendingPathComponent(folderName, isDirectory: true)
+        let progress = ArchiveService.makeProgress()
+        unzipProgress = progress
+        unzippingItem = item
+
+        Task { @MainActor in
+            let result: Result<Void, Error> = await Task.detached(priority: .userInitiated) {
+                do {
+                    _ = try ArchiveService.unzip(archive: item.url, into: destination, progress: progress)
+                    return .success(())
+                } catch {
+                    return .failure(error)
+                }
+            }.value
+
+            unzipProgress = nil
+            unzippingItem = nil
+            store.reload()
+
+            switch result {
+            case .success:
+                notice = "已解压到「\(folderName)」"
+            case .failure(let error):
+                let cancelled = ArchiveService.isCancellation(error)
+                alertMessage = ArchiveExtraction.failureMessage(
+                    cancelled: cancelled,
+                    reason: cancelled ? nil : error.localizedDescription
+                )
+            }
+        }
+        #else
+        alertMessage = "当前环境没有 ZIP 解压能力"
+        #endif
+    }
+
     // MARK: - 菜单
 
     @ViewBuilder
     private func fileMenu(_ file: LibraryStore.Item) -> some View {
         Button("打开", systemImage: "book") { openFile = file }
         Divider()
+        if FileRoute.resolve(for: file.url) == .archive {
+            Button("解压到当前文件夹", systemImage: "archivebox") { unzip(file) }
+        }
         Button("选择", systemImage: "checkmark.circle") { beginSelection(with: file) }
         Button("重命名", systemImage: "pencil") { renameTarget = file }
         Button("移动", systemImage: "folder") { moveTarget = file }

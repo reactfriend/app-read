@@ -33,7 +33,7 @@ app-read/
 │       └── Root/ Library/ Recent/ Settings/
 │                            # Library/ 含文件夹网格、下钻、长按菜单、重命名面板、移动选择器、信息与分享
 ├── Tests/
-│   ├── FileReaderPureTests/ # 122 例：命名 12 / 文件操作 15 / 路由 7 / 回收站 19 / DOCX 10 / 逻辑 12 / 设置键 7 / 排序 6 / 撤销 6 / 搜索 11 / 根目录 4 / 多选 6 / 批量命名 7
+│   ├── FileReaderPureTests/ # 130 例：命名 12 / 文件操作 15 / 路由 7 / 回收站 19 / DOCX 10 / 逻辑 12 / 设置键 7 / 排序 6 / 撤销 6 / 搜索 11 / 根目录 4 / 多选 6 / 批量命名 7 / 解压 8
 │   └── FileReaderCoreTests/ # 22 例：SwiftData 17 / PDFKit 5
 └── App/
     ├── FileReaderApp.swift   # @main 入口，由 Xcode target 引用（不在 Package.swift 中）
@@ -53,7 +53,7 @@ app-read/
 
 | 层 | target | 用例 | 需要什么 |
 | --- | --- | --- | --- |
-| 纯逻辑（只 import Foundation） | `FileReaderPure` / `FileReaderPureTests` | 122 | 任意平台的 Swift 6 工具链 |
+| 纯逻辑（只 import Foundation） | `FileReaderPure` / `FileReaderPureTests` | 130 | 任意平台的 Swift 6 工具链 |
 | Apple 依赖（SwiftData / PDFKit） | `FileReaderCore` / `FileReaderCoreTests` | 22 | macOS + Xcode 16 以上 |
 
 命令：
@@ -70,7 +70,7 @@ app-read/
 
 三件齐全后执行 `pwsh -File scripts/test-pure.ps1`，脚本会自己找 Swift、设好 `SDKROOT`、导入 `vcvars64.bat` 的 MSVC 环境再跑测试。
 
-已实测（Windows 11 + Swift 6.1 + MSVC 14.44）：`swift test` 编译零警告、纯逻辑层 **122 例全通过**（XCTest 62 + swift-testing 60），耗时约 0.15 秒。`FileReaderCoreTests` 的 22 例依赖 SwiftData / PDFKit，仍只能在 macOS 上跑。
+已实测（Windows 11 + Swift 6.1 + MSVC 14.44）：`swift test` 编译零警告、纯逻辑层 **130 例全通过**（XCTest 70 + swift-testing 60），耗时约 0.15 秒。`FileReaderCoreTests` 的 22 例依赖 SwiftData / PDFKit，仍只能在 macOS 上跑。
 
 黑盒（模拟器 / 真机点按）只能在 macOS 上做：先按「运行方式」第 2 步建 iOS App target，再按 §13.4 手工执行 V1–V9；XCUITest 自动化要等这个 App target 存在之后才能加。Windows 上没有替代方案——iOS 模拟器是 macOS 组件，`docker`、WSL 都补不上 iOS SDK。
 
@@ -123,8 +123,9 @@ app-read/
 
 ## 依赖状态
 
-- `dependencies` 为空。ZIPFoundation、SwiftSheets 均未接入：文档要求三项证据（源码仓、许可证、API 用例）齐备后再登记。
-- `DocxLiteralEditor` 通过 `DocxArchiveIO` 协议留出口，未接 ZIP 时注入 `UnavailableDocxArchiveIO`，调用即抛 `archiveBackendUnavailable`。
+- 已接入 **ZIPFoundation 0.9.21**（MIT，平台声明 iOS 12 / macOS 10.13，三项准入证据齐全，规格 §12 已核准）。依赖只登记在 `Package.swift` 的 `#if os(macOS)` 分支里：Windows / Linux 的包图里没有它，纯逻辑层 `swift test` 既不拉取也不编译第三方源码。
+- **SwiftSheets**（XLSX 值编辑）仍未接入：等 XLSX 编辑进排期时再按同一准入规则登记。
+- `DocxLiteralEditor` 通过 `DocxArchiveIO` 协议留出口；目前未注入 ZIP 实现时使用 `UnavailableDocxArchiveIO`，调用即抛 `archiveBackendUnavailable`。接入 ZIPFoundation 后这个出口可以直接换成真实现。
 
 ## 界面口径
 

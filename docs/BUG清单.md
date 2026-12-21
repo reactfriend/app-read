@@ -27,6 +27,7 @@
 | B10 | 已修 | 纯层 `LibrarySearch`（文件名大小写/变音符不敏感、内容命中取 24 字上下文片段、上限 300）；`LibraryStore.search` 从库根向下遍历，内容覆盖纯文本与 PDF 前 8 页；根页 `.searchable` + 结果行显示位置与片段，文件夹可继续下钻 | **纯层实测 11 例**；搜索结果 UI 仅语法解析 |
 | B16 | 已修 | `ImportLimits.rootMaxItems = 30` + `validateRootItems`；根目录导入（替换同名不占额度）与新建文件夹都先校验，超限提示「请先新建文件夹把文件归档」 | **纯层实测 4 例**；UI 侧接线仅语法解析 |
 | B11 | 已修 | 纯层 `LibrarySelection`（集合 + 方向无关区间）与 `BatchNaming`（前缀-序号、补零、保留扩展名、避开重名）；选择模式下文件夹与文件平铺成同一列表，点选 / 滑过连续选择（6pt 阈值启动，与点按互不重复切换）；底部批量条删除/移动/复制/分享/重命名，删除与移动整批合成一条撤销 | **纯层实测 13 例**（多选 6 + 批量命名 7）；选择 UI 仅语法解析 |
+| B14 | 已修（依赖已接入） | 接入 ZIPFoundation 0.9.21（MIT；conditional 依赖只在 macOS 分支）；纯层 `ArchiveExtraction`负责落点目录命名、`__MACOSX`/资源叉过滤、zip-slip 校验、失败清理范围与文案；Core `ArchiveService.unzip` 走 `Progress` 可取消，失败/取消只回收本次新建目录；文件长按菜单按路由出现「解压到当前文件夹」，解压中显示进度浮层与取消 | **纯层实测 8 例**；`ZIPFoundation` 编译与真实解包**未验证**（Windows 无法编译该依赖），仅 `swift package dump-package` 与语法解析通过 |
 
 多选与批量的三条口径（写进文档，不是遗漏）：
 

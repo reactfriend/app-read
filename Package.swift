@@ -15,6 +15,8 @@ var products: [Product] = [
     .library(name: "FileReaderPure", targets: ["FileReaderPure"])
 ]
 
+var packageDependencies: [Package.Dependency] = []
+
 var targets: [Target] = [
     .target(
         name: "FileReaderPure",
@@ -31,10 +33,22 @@ var targets: [Target] = [
 products.append(.library(name: "FileReaderCore", targets: ["FileReaderCore"]))
 products.append(.library(name: "FileReaderUI", targets: ["FileReaderUI"]))
 
+// v3.1.1 依赖准入：三项证据齐全后才登记。
+// 只写在 macOS 分支里：Windows / Linux 的包图里没有它，纯逻辑层 `swift test`
+// 既不需要拉取、也不需要编译第三方源码。
+// ZIPFoundation：MIT、最新 release 0.9.21、平台声明 iOS 12 / macOS 10.13（§12 已核准）。
+packageDependencies.append(
+    .package(url: "https://github.com/weichsel/ZIPFoundation.git", from: "0.9.21")
+)
+
 targets.append(contentsOf: [
     .target(
         name: "FileReaderCore",
-        dependencies: ["FileReaderPure"],
+        dependencies: [
+            "FileReaderPure",
+            // 文档 §12 依赖准入：MIT + 可编译 release tag（0.9.21）+ Package.swift 平台声明（iOS 12 / macOS 10.13）
+            .product(name: "ZIPFoundation", package: "ZIPFoundation")
+        ],
         path: "Sources/FileReaderCore"
     ),
     .target(
@@ -57,9 +71,6 @@ let package = Package(
         .macOS(.v14)
     ],
     products: products,
-    dependencies: [
-        // v3.1.1 依赖准入：三项证据齐全后才在此登记。
-        // ZIPFoundation / SwiftSheets 尚未接入，见 README「依赖状态」。
-    ],
+    dependencies: packageDependencies,
     targets: targets
 )
