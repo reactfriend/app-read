@@ -172,6 +172,17 @@ jobs:
           ls -l shots/*.mp4 2>/dev/null || echo "没有生成录屏文件"
           exit "$TEST_EXIT"
 
+      # 给「自己想点」准备的产物：Appetize.io 之类云模拟器只要一个 zip 好的 .app，
+      # 不需要签名。下载后网页上传即可在浏览器里交互，Windows 也能点。
+      - name: 打包可交互的模拟器 App
+        if: always()
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          APP_PATH=$(ls -d build/Build/Products/Debug-iphonesimulator/*.app | head -1)
+          ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" simulator-app.zip
+          ls -lh simulator-app.zip
+
       - name: 上传截图与编译日志
         if: always()
         uses: actions/upload-artifact@v4
@@ -182,6 +193,7 @@ jobs:
             shots/*.mp4
             build.log
             ui-test.log
+            simulator-app.zip
           if-no-files-found: warn
           retention-days: 14
 
