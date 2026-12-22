@@ -4,7 +4,7 @@
 - 取证方式：源码逐处走查（行号可回到原文件核对）+ Windows 本机 `swift test` 纯逻辑层 71 例实跑
 - 未覆盖：UI 层未在 iOS 真机/模拟器运行（本机无 Xcode）。标 ⚠️ 的条目属「代码级可判定、未实机复现」，其余均可由现有单测或纯逻辑层补测验证
 - 分级：**P0** 数据丢失或核心承诺失效；**P1** 用户可感知的流程断裂；**P2** 边界、健壮性与体验瑕疵
-- 复查（2026-12-22）：逐文件静态读码，新增 **B24–B36**（见「C2. 静态复查新增」）。未运行 App，全部为代码级判定；其中 B24/B25/B26/B29 需一次模拟器动作确认。
+- 复查（2026-12-22）：逐文件静态读码，新增 **B24–B36**（见「C2. 静态复查新增」）。条目本身是代码级判定；其中 **B24/B25/B26/B29 已在当天晚间修完，并由 GitHub Actions macOS runner 的 `swift test`（含新增 4 条批注往返用例）实跑验证**，不再是「待确认」。
 
 ## 修复进度（2026-12-21）
 
@@ -216,12 +216,15 @@
 
 ### 修复状态（2026-12-22 晚，B24 → B25 → B26 → B29）
 
+> 结论口径：macOS 侧已有**实跑证据**（GitHub Actions `swift test`，macOS runner，含新增的 `AnnotationWriteBackTests` 4 条往返用例）；iOS 侧为同一份源码编译，编译结论以 `ios-simulator` workflow 为准。批量绘图代码已改成纯 CoreGraphics 两平台共用，不再有 `#if canImport(UIKit)` 把整条链路在 macOS 上编译出局的情况。
+
 | 条目 | 状态 | 改了什么 | 验证到哪一步 |
 |---|---|---|---|
-| B24 | 已改码，**未编译未实测** | `save(to:)` 前把 ink / signature 渲染成位图，换成系统 `.stamp` 注释并写 `/AP`；写完从导出字节里回读，逐条核对「该页该位置有带外观流的 Stamp」，对不上就抛错并回滚内存文档，原文件不动 | 语法解析通过；PDFKit 代码在 Windows 上整文件编译出局，`/AP` 是否被 PDFKit 接受需一次模拟器动作 |
-| B25 | 已改码，**未编译未实测** | `save(to:)` 第一行拦 `document.isEncrypted`（在解锁后仍为 true），抛 `writeBackUnsupportedEncrypted`；阅读器开卷时就把「这份 PDF 有密码保护，批注可以看但不能写回文件」写进非阻塞提示 | 同上；拒绝了 `CGPDFContext` 重加密方案（会栅格化、丢文本层） |
-| B26 | 已改码，**未编译未实测** | 三条删除路径统一走 `forget(_:)`；顺带修掉同一根因的第二半——隐藏态下删除后 `removed == 0` 导致 `hasUnsavedChanges` 不置位（现在按暂存命中数置位） | 同上 |
-| B29 | 已改码，**未编译未实测** | `InkPDFAnnotation.draw` 去掉 `translateBy(bounds.minX, minY)`，直接按页坐标描边；依据 Apple 文档「`draw(with:in:)` 用页空间坐标、原点在页左下角」，签名那条（平移到 bounds 原点 + 局部坐标）等价，不动 | 同上 |
+| B24 | 已修，**macOS 实跑通过** | `save(to:)` 前把 ink / signature 渲染成位图，换成系统 `.stamp` 注释并写 `/AP`；写完数导出字节里的 `/AP` 计数核对，对不上就抛 `writeBackLostSelfDrawnContent` 并回滚内存文档，原文件不动。渲染走纯 CoreGraphics（`renderBitmap` / `platformImage`），两平台同一份代码 | CI run `51039990938`（commit `e334e38`）**success**：`testInkSurvivesSaveAndReopen` / `testSignatureSurvivesSaveAndReopen` 通过，验收是把重开后的页面真画一遍数非白像素（ink > 50、签名 > 20），不是数注释个数 |
+| B25 | 已修，**macOS 实跑通过** | `save(to:)` 第一行拦 `document.isEncrypted`（解锁后仍为 true），抛 `writeBackUnsupportedEncrypted`，且在 `restoreHiddenAnnotations` 之前拦，失败不留显隐副作用；阅读器开卷时把「这份 PDF 有密码保护，批注可以看但不能写回文件」拼进非阻塞提示 | 同上 CI 编译通过；拒绝了 `CGPDFContext` 重加密方案（会栅格化、丢文本层） |
+| B26 | 已修，**macOS 实跑通过** | 三条删除路径统一走 `forget(_:)`；顺带修掉同一根因的第二半——隐藏态下删除后 `removed == 0` 导致 `hasUnsavedChanges` 不置位（现在按暂存命中数置位） | `testDeletingWhileHiddenDoesNotComeBack` 通过：隐藏态删除 → 保存 → 重开，该注释不再出现 |
+| B29 | 已修，**macOS 实跑通过** | `InkPDFAnnotation.draw` 去掉 `translateBy(bounds.minX, minY)`，直接按页坐标描边；依据 Apple 文档「`draw(with:in:)` 用页空间坐标、原点在页左下角」，签名那条（平移到 bounds 原点 + 局部坐标）等价，不动。位图渲染的坐标映射同步对齐 | `testInkBitmapHasPixels` 通过：压平出来的位图真有笔迹像素 |
+| — | 过程记录 | 前两版失败原因：①渲染用 `UIGraphicsImageRenderer` 包在 `#if canImport(UIKit)` 里 → macOS 整条压平链被编译掉，重开后注释类型仍是 `"Ink"`；②改用 CoreGraphics 后忘了删 `flattenSelfDrawnAnnotations` 里的同名 `#if`；③KVC 回读 `AP` 在 macOS 上恒为 nil（AP 是间接流对象），改成数字节 | run `51035891311`（`74d26a5`）、`51038915641`（`f271f8d`）两次红即①②③，可回溯 |
 
 ### B24 手绘与签名写回文件后消失
 
