@@ -49,6 +49,10 @@ struct PDFKitRepresentable: UIViewRepresentable {
         )
         tap.numberOfTapsRequired = 1
         tap.cancelsTouchesInView = false
+        // PDFKit 自己在页面视图上装了单击识别器（点链接、起选区）。
+        // 不声明「可同时识别」时，子视图那个先赢，我们这个永远等不到 touchesEnded，
+        // 表现就是：点正文工具条不出来、用户进阅读器后没法退出（UI 测试实测到的问题）。
+        tap.delegate = context.coordinator
         view.addGestureRecognizer(tap)
 
         context.coordinator.bind(view: view)
@@ -108,7 +112,7 @@ struct PDFKitRepresentable: UIViewRepresentable {
     /// 否则 Swift 6 严格并发下，`PDFView.document`、`currentPage`、`convert(_:from:)` 这些
     /// 调用全被判成跨隔离域访问。它是 UIKit 侧对象，本来也只会被主线程碰到。
     @MainActor
-    final class Coordinator: NSObject {
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
 
         var onTap: () -> Void
         var onSelectionChanged: (PDFSelection?, CGRect) -> Void
@@ -204,6 +208,18 @@ struct PDFKitRepresentable: UIViewRepresentable {
             // 有选区时不触发工具条开关，避免和划选抢手势
             guard pdfView?.currentSelection == nil else { return }
             onTap()
+        }
+
+        // MARK: - 手势共存
+
+        /// PDFKit 内部的单击/选择识别器和我们这个唤出工具条的单击必须能同时识别。
+        /// 返回 false（默认）时，子视图上的识别器先成功，这一次点击就被它吞掉，
+        /// 工具条永远出不来——UI 测试里「点正文后返回按钮不可点」就是这个原因。
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+        ) -> Bool {
+            true
         }
 
         private func selectionChanged() {
