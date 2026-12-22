@@ -183,6 +183,30 @@ jobs:
           ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" simulator-app.zip
           ls -lh simulator-app.zip
 
+      # 真机用：device 构建 + 打成未签名 ipa。Windows 上装 Sideloadly，
+      # 用普通 Apple ID 自签后可装到 iPhone（7 天有效，到期重签）。
+      # 注意模拟器包是 arm64-simulator 架构，装不到真机，必须单独编这一份。
+      - name: 打包未签名真机 ipa
+        if: always()
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          xcodebuild build \
+            -project FileReader.xcodeproj \
+            -scheme FileReader \
+            -configuration Debug \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build-device \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            > build-device.log 2>&1 || { tail -50 build-device.log; exit 1; }
+          APP=$(ls -d build-device/Build/Products/Debug-iphoneos/*.app | head -1)
+          rm -rf Payload FileReader-unsigned.ipa
+          mkdir Payload
+          cp -R "$APP" Payload/
+          zip -qry FileReader-unsigned.ipa Payload
+          rm -rf Payload
+          ls -lh FileReader-unsigned.ipa
+
       - name: 上传截图与编译日志
         if: always()
         uses: actions/upload-artifact@v4
@@ -192,8 +216,10 @@ jobs:
             shots/*.png
             shots/*.mp4
             build.log
+            build-device.log
             ui-test.log
             simulator-app.zip
+            FileReader-unsigned.ipa
           if-no-files-found: warn
           retention-days: 14
 
