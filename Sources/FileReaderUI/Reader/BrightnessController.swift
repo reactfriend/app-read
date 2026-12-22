@@ -6,8 +6,11 @@ import UIKit
 /// 用的是 `UIScreen.main.brightness`（全局系统亮度），所以退出阅读器必须还原——
 /// 否则用户回到桌面会发现整个手机被 App 调暗了。
 ///
-/// 不用 `@MainActor` 修饰整个类型：属性初始化发生在非隔离上下文，
-/// 而 UIKit 的亮度读写又只能主线程碰，这里用 `assumeIsolated` 在调用点断言。
+/// 类型本身不标 `@MainActor`：`@State private var brightness = BrightnessController()`
+/// 的属性初始化可能发生在非隔离上下文，标在类型上会连 `init` 一起隔离。改成只把
+/// 触到 `UIScreen` 的两个方法隔离——原来包 `MainActor.assumeIsolated`，那个闭包是
+/// `@Sendable` 的，捕获非 Sendable 的 self 在 Swift 6 下会报 sending 'self' risks
+/// causing data races。
 public final class BrightnessController {
 
     private var original: CGFloat?
@@ -16,24 +19,22 @@ public final class BrightnessController {
     public init() {}
 
     /// 首次调用记下系统原值，之后只改不覆盖原值。
+    @MainActor
     public func apply(_ value: Double) {
-        MainActor.assumeIsolated {
-            let target = CGFloat(min(max(value, 0), 1))
-            if original == nil { original = UIScreen.main.brightness }
-            guard applied != target else { return }
-            applied = target
-            UIScreen.main.brightness = target
-        }
+        let target = CGFloat(min(max(value, 0), 1))
+        if original == nil { original = UIScreen.main.brightness }
+        guard applied != target else { return }
+        applied = target
+        UIScreen.main.brightness = target
     }
 
     /// 离开阅读器时还原。
+    @MainActor
     public func restore() {
-        MainActor.assumeIsolated {
-            guard let original else { return }
-            UIScreen.main.brightness = original
-            self.original = nil
-            applied = nil
-        }
+        guard let original else { return }
+        UIScreen.main.brightness = original
+        self.original = nil
+        applied = nil
     }
 }
 #endif
