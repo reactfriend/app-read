@@ -170,8 +170,13 @@ final class PersistenceTests: XCTestCase {
         )
 
         XCTAssertEqual(rewritten, 2)
-        let paths = try context.fetch(FetchDescriptor<RecentFile>()).map(\.relativePath).sorted()
-        XCTAssertEqual(paths, ["归档/报告/年报.pdf", "归档/报告/季报.pdf", "笔记.md"])
+        // 这里只关心「哪些行被改了路径」，不关心返回顺序：
+        // SwiftData 的取回顺序不保证，中文串排序又受 Unicode 归一化影响，
+        // 按数组逐位比较会在不同平台/语言环境下假失败。
+        let paths = try context.fetch(FetchDescriptor<RecentFile>()).map(\.relativePath)
+        XCTAssertEqual(paths.count, 3)
+        XCTAssertEqual(Set(paths), ["归档/报告/年报.pdf", "归档/报告/季报.pdf", "笔记.md"])
+
         let pendings = try context.fetch(FetchDescriptor<PendingAnnotationSync>())
         XCTAssertTrue(pendings.isEmpty, "改名后旧的崩溃兜底标记应当清掉")
     }

@@ -80,69 +80,95 @@ struct DirectoryView: View {
     }
 
     var body: some View {
-        Group {
-            if store.hasLoadedOnce {
+        librarySheets
+            .safeAreaInset(edge: .bottom) {
                 if isSelecting {
-                    selectionList
-                } else if isSearching {
-                    searchResults
-                } else {
-                    content
+                    batchBar
                 }
-            } else {
-                FRLoadingView()
             }
-        }
-        .safeAreaInset(edge: .bottom) {
+            .navigationTitle(store.title)
+            .navigationBarTitleDisplayMode(store.isRootDirectory ? .large : .inline)
+            .searchable(
+                text: $searchQuery,
+                placement: .navigationBarDrawer(displayMode: .always),
+                prompt: "搜索文件名和内容"
+            )
+            .onChange(of: searchQuery) { _, query in
+                runSearch(query)
+            }
+            .overlay { overlayContent }
+            .toolbar { mainToolbar }
+            .task { store.reload() }
+            .fullScreenCover(item: $openFile) { file in
+                ReaderView(fileURL: file.url)
+            }
+    }
+
+    // MARK: - body 分层
+    //
+    // 这个 body 原来把搜索、导入、6 个 sheet、3 个 alert、工具栏分支全挂在同一条表达式上，
+    // Xcode 直接报 "unable to type-check this expression in reasonable time"。
+    // 拆成「内容 → 导入与弹窗 → 文件/批量 sheet → 外壳」四层，每层各自推断类型。
+
+    /// 第一层：内容本身（加载 / 列表 / 多选 / 搜索结果）
+    @ViewBuilder
+    private var coreContent: some View {
+        if store.hasLoadedOnce {
             if isSelecting {
-                batchBar
+                selectionList
+            } else if isSearching {
+                searchResults
+            } else {
+                content
             }
+        } else {
+            FRLoadingView()
         }
-        .navigationTitle(store.title)
-        .navigationBarTitleDisplayMode(store.isRootDirectory ? .large : .inline)
-        .searchable(
-            text: $searchQuery,
-            placement: .navigationBarDrawer(displayMode: .always),
-            prompt: "搜索文件名和内容"
-        )
-        .onChange(of: searchQuery) { _, query in
-            runSearch(query)
-        }
-        .overlay {
-            if store.isImporting {
-                ProgressView("正在导入…")
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 16)
-                    .background(
-                        .regularMaterial,
-                        in: RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    )
-            } else if let progress = unzipProgress {
-                VStack(spacing: 12) {
-                    ProgressView()
-                        .controlSize(.large)
-                    Text("正在解压「\(unzippingItem?.name ?? "")」")
-                        .font(Tokens.textStyle(.footnote))
-                    Button("取消", role: .cancel) { progress.cancel() }
-                        .font(Tokens.textStyle(.footnote))
-                }
-                .padding(.horizontal, 24)
-                .padding(.vertical, 20)
+    }
+
+    /// 导入与解压进度：页面中部那块遮罩
+    @ViewBuilder
+    private var overlayContent: some View {
+        if store.isImporting {
+            ProgressView("正在导入…")
+                .padding(.horizontal, 20)
+                .padding(.vertical, 16)
                 .background(
                     .regularMaterial,
                     in: RoundedRectangle(cornerRadius: 16, style: .continuous)
                 )
+        } else if let progress = unzipProgress {
+            VStack(spacing: 12) {
+                ProgressView()
+                    .controlSize(.large)
+                Text("正在解压「\(unzippingItem?.name ?? "")」")
+                    .font(Tokens.textStyle(.footnote))
+                Button("取消", role: .cancel) { progress.cancel() }
+                    .font(Tokens.textStyle(.footnote))
             }
+            .padding(.horizontal, 24)
+            .padding(.vertical, 20)
+            .background(
+                .regularMaterial,
+                in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+            )
         }
-        .toolbar {
-            if isSelecting {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("完成") { endSelection() }
-                }
-                ToolbarItem(placement: .primaryAction) {
-                    Button(allSelected ? "取消全选" : "全选") { toggleSelectAll() }
-                }
-            } else {
+    }
+
+    // MARK: - 工具栏
+
+    /// 工具栏单独成 `ToolbarContent`：多选分支 + 撤销 + 选择 + 排序 + 加号，
+    /// 混进 body 会一起拖慢类型推断。
+    @ToolbarContentBuilder
+    private var mainToolbar: some ToolbarContent {
+        if isSelecting {
+            ToolbarItem(placement: .cancellationAction) {
+                Button("完成") { endSelection() }
+            }
+            ToolbarItem(placement: .primaryAction) {
+                Button(allSelected ? "取消全选" : "全选") { toggleSelectAll() }
+            }
+        } else {
             // 有可撤销操作时才出现：平时不占导航栏位置
             if let title = undo.nextTitle {
                 ToolbarItem(placement: .primaryAction) {
@@ -177,134 +203,8 @@ struct DirectoryView: View {
                 }
                 .accessibilityLabel("导入或新建文件夹")
             }
-            }
-        }
-        .fileImporter(
-            isPresented: $isImporting,
-            allowedContentTypes: [.pdf, .plainText, .zip, .spreadsheet, .wordProcessing, .item],
-            allowsMultipleSelection: true
-        ) { result in
-            switch result {
-            case .success(let urls):
-                // 安全作用域访问由 LibraryStore 在后台复制期间整段持有；
-                // 这里不能再自己 stop，否则复制还没结束权限就没了（BUG清单 B05）
-                let conflicts = store.conflictingNames(for: urls)
-                if conflicts.isEmpty {
-                    store.importFiles(from: urls)
-                } else {
-                    pendingImport = urls
-                    conflictNames = conflicts
-                    showConflictChoice = true
-                }
-            case .failure(let error):
-                alertMessage = "选择文件失败：\(error.localizedDescription)"
-            }
-        }
-        .confirmationDialog(
-            "有 \(conflictNames.count) 个同名文件",
-            isPresented: $showConflictChoice,
-            titleVisibility: .visible
-        ) {
-            Button("替换现有文件", role: .destructive) { startImport(conflict: .replace) }
-            Button("保留两者") { startImport(conflict: .keepBoth) }
-            Button("取消", role: .cancel) { clearPendingImport() }
-        } message: {
-            Text(conflictMessage)
-        }
-        .onChange(of: store.errorMessage) { _, message in
-            if let message { alertMessage = message }
-        }
-        // 收件箱收到新文件：当前页是根目录或收件箱本身时立刻反映出来，
-        // 在别的文件夹里看列表就不必刷新（文件落在收件箱，跟这层无关）
-        .onChange(of: inbox?.changeToken) { _, _ in
-            guard let inbox else { return }
-            if let message = inbox.notice {
-                notice = message
-                inbox.clearNotice()
-            }
-            if store.isRootDirectory || isShowingInbox {
-                store.reload()
-            }
-        }
-        // 启动阶段准备收件箱失败、或接收被拒：这类是要处理的失败，用 alert
-        .onChange(of: inbox?.errorMessage) { _, message in
-            guard let message, let inbox else { return }
-            alertMessage = message
-            inbox.clearError()
-        }
-        .alert("新建文件夹", isPresented: $showNewFolder) {
-            TextField("名称", text: $newFolderName)
-            Button("取消", role: .cancel) { newFolderName = "" }
-            Button("创建") {
-                do {
-                    let created = try store.createFolder(named: newFolderName)
-                    recordCreateUndo(created)
-                } catch let error as FileNamingError {
-                    alertMessage = error.message
-                } catch {
-                    alertMessage = error.localizedDescription
-                }
-                newFolderName = ""
-            }
-        } message: {
-            Text("同层不能重名，最多 80 个字符")
-        }
-        .alert("提示", isPresented: Binding(
-            get: { alertMessage != nil },
-            set: { if !$0 { alertMessage = nil } }
-        )) {
-            Button("好", role: .cancel) { alertMessage = nil }
-        } message: {
-            Text(alertMessage ?? "")
-        }
-        .notice($notice)
-        .sheet(item: $renameTarget) { item in
-            RenameSheet(originalName: item.name, isDirectory: item.isDirectory) { name in
-                performRename(item, to: name)
-            }
-        }
-        .sheet(item: $moveTarget) { item in
-            MoveTargetPicker(
-                libraryRoot: store.rootURL,
-                movingURL: item.url,
-                currentDirectory: store.directoryURL
-            ) { destination in
-                performMove(item, into: destination)
-            }
-        }
-        .sheet(item: $infoTarget) { item in
-            ItemInfoSheet(url: item.url, libraryRoot: store.rootURL)
-        }
-        .sheet(item: $sharePayload) { payload in
-            ShareSheet(urls: payload.urls)
-        }
-        .sheet(isPresented: Binding(
-            get: { batchMoveURLs != nil },
-            set: { if !$0 { batchMoveURLs = nil } }
-        )) {
-            MoveTargetPicker(
-                libraryRoot: store.rootURL,
-                movingURLs: batchMoveURLs ?? [],
-                currentDirectory: store.directoryURL
-            ) { destination in
-                performBatchMove(into: destination)
-            }
-        }
-        .sheet(isPresented: $showBatchRename) {
-            BatchRenameSheet(
-                names: selectedItems.filter { !$0.isDirectory }.map(\.name),
-                existing: store.items.map(\.name)
-            ) { prefix in
-                performBatchRename(prefix: prefix)
-            }
-        }
-        .task { store.reload() }
-        .fullScreenCover(item: $openFile) { file in
-            ReaderView(fileURL: file.url)
         }
     }
-
-    // MARK: - 工具栏
 
     /// 排序：同一键再点一次翻转方向；选项写进 UserDefaults，下次打开沿用。
     private var sortMenu: some View {
@@ -330,6 +230,145 @@ struct DirectoryView: View {
                 .contentShape(Rectangle())
         }
         .accessibilityLabel("排序：\(store.sort.title)")
+    }
+
+    // MARK: - 导入与弹窗
+
+    /// 第二层：内容 + 导入 + 同名冲突 + 各类提示
+    private var libraryAlerts: some View {
+        coreContent
+            .fileImporter(
+                isPresented: $isImporting,
+                allowedContentTypes: [.pdf, .plainText, .zip, .spreadsheet, .wordProcessing, .item],
+                allowsMultipleSelection: true
+            ) { result in
+                handleImport(result)
+            }
+            .confirmationDialog(
+                "有 \(conflictNames.count) 个同名文件",
+                isPresented: $showConflictChoice,
+                titleVisibility: .visible
+            ) {
+                Button("替换现有文件", role: .destructive) { startImport(conflict: .replace) }
+                Button("保留两者") { startImport(conflict: .keepBoth) }
+                Button("取消", role: .cancel) { clearPendingImport() }
+            } message: {
+                Text(conflictMessage)
+            }
+            .onChange(of: store.errorMessage) { _, message in
+                if let message { alertMessage = message }
+            }
+            // 收件箱收到新文件：当前页是根目录或收件箱本身时立刻反映出来，
+            // 在别的文件夹里看列表就不必刷新（文件落在收件箱，跟这层无关）
+            .onChange(of: inbox?.changeToken) { _, _ in
+                guard let inbox else { return }
+                if let message = inbox.notice {
+                    notice = message
+                    inbox.clearNotice()
+                }
+                if store.isRootDirectory || isShowingInbox {
+                    store.reload()
+                }
+            }
+            // 启动阶段准备收件箱失败、或接收被拒：这类是要处理的失败，用 alert
+            .onChange(of: inbox?.errorMessage) { _, message in
+                guard let message, let inbox else { return }
+                alertMessage = message
+                inbox.clearError()
+            }
+            .alert("新建文件夹", isPresented: $showNewFolder) {
+                TextField("名称", text: $newFolderName)
+                Button("取消", role: .cancel) { newFolderName = "" }
+                Button("创建") { createFolder() }
+            } message: {
+                Text("同层不能重名，最多 80 个字符")
+            }
+            .alert("提示", isPresented: Binding(
+                get: { alertMessage != nil },
+                set: { if !$0 { alertMessage = nil } }
+            )) {
+                Button("好", role: .cancel) { alertMessage = nil }
+            } message: {
+                Text(alertMessage ?? "")
+            }
+            .notice($notice)
+    }
+
+    /// 第三层：文件级 sheet 与批量操作 sheet
+    private var librarySheets: some View {
+        libraryAlerts
+            .sheet(item: $renameTarget) { item in
+                RenameSheet(originalName: item.name, isDirectory: item.isDirectory) { name in
+                    performRename(item, to: name)
+                }
+            }
+            .sheet(item: $moveTarget) { item in
+                MoveTargetPicker(
+                    libraryRoot: store.rootURL,
+                    movingURL: item.url,
+                    currentDirectory: store.directoryURL
+                ) { destination in
+                    performMove(item, into: destination)
+                }
+            }
+            .sheet(item: $infoTarget) { item in
+                ItemInfoSheet(url: item.url, libraryRoot: store.rootURL)
+            }
+            .sheet(item: $sharePayload) { payload in
+                ShareSheet(urls: payload.urls)
+            }
+            .sheet(isPresented: Binding(
+                get: { batchMoveURLs != nil },
+                set: { if !$0 { batchMoveURLs = nil } }
+            )) {
+                MoveTargetPicker(
+                    libraryRoot: store.rootURL,
+                    movingURLs: batchMoveURLs ?? [],
+                    currentDirectory: store.directoryURL
+                ) { destination in
+                    performBatchMove(into: destination)
+                }
+            }
+            .sheet(isPresented: $showBatchRename) {
+                BatchRenameSheet(
+                    names: selectedItems.filter { !$0.isDirectory }.map(\.name),
+                    existing: store.items.map(\.name)
+                ) { prefix in
+                    performBatchRename(prefix: prefix)
+                }
+            }
+    }
+
+    /// 导入结果处理：无同名直接复制，有同名交给确认弹窗。
+    private func handleImport(_ result: Result<[URL], Error>) {
+        switch result {
+        case .success(let urls):
+            // 安全作用域访问由 LibraryStore 在后台复制期间整段持有；
+            // 这里不能再自己 stop，否则复制还没结束权限就没了（BUG清单 B05）
+            let conflicts = store.conflictingNames(for: urls)
+            if conflicts.isEmpty {
+                store.importFiles(from: urls)
+            } else {
+                pendingImport = urls
+                conflictNames = conflicts
+                showConflictChoice = true
+            }
+        case .failure(let error):
+            alertMessage = "选择文件失败：\(error.localizedDescription)"
+        }
+    }
+
+    /// 新建文件夹：名称非法（重名、超长）时把后端文案塞进提示弹窗。
+    private func createFolder() {
+        do {
+            let created = try store.createFolder(named: newFolderName)
+            recordCreateUndo(created)
+        } catch let error as FileNamingError {
+            alertMessage = error.message
+        } catch {
+            alertMessage = error.localizedDescription
+        }
+        newFolderName = ""
     }
 
     // MARK: - 导入冲突

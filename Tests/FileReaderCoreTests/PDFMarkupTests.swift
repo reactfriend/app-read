@@ -36,6 +36,8 @@ final class PDFMarkupTests: XCTestCase {
             text: "批注",
             color: .systemYellow
         )
+        // 诊断用：失败时这行能看出 PDFKit 到底往页上挂了什么类型
+        print("[PDFMarkupTests] 加旁注后 page.annotations = \(page.annotations.map { $0.type ?? "nil" })")
         XCTAssertEqual(controller.annotationCount, 1)
 
         controller.setAnnotationsHidden(true)
