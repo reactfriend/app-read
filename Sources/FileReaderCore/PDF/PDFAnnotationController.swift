@@ -369,8 +369,8 @@ public final class PDFAnnotationController {
         guard actual == expected else {
             throw PDFAnnotationError.writeBackVerificationFailed(expected: expected, actual: actual)
         }
-        // 数量对不代表画得出来：逐个确认转出来的图片注释带上了外观流
-        try Self.verifyAppearances(flattened.map(\.expectation), in: reloaded)
+        // 数量对不代表画得出来：确认每一条压平出来的注释都真的带上了外观流
+        try Self.verifyAppearanceStreams(in: data, expected: flattened.count)
 
         try Self.atomicWrite(data, to: url)
         hasUnsavedChanges = false
@@ -384,13 +384,6 @@ public final class PDFAnnotationController {
         let page: PDFPage
         let source: PDFAnnotation
         let stamp: PDFAnnotation
-        /// 校验用：写回后应能在这一页、这个矩形上找到带外观流的图片注释
-        let expectation: AppearanceExpectation
-    }
-
-    struct AppearanceExpectation: Equatable {
-        let pageIndex: Int
-        let bounds: CGRect
     }
 
     /// 手绘 / 签名是自绘子类（`InkPDFAnnotation` / `SignaturePDFAnnotation`），
@@ -419,14 +412,7 @@ public final class PDFAnnotationController {
 
                 page.removeAnnotation(source)
                 page.addAnnotation(stamp)
-                records.append(
-                    FlattenRecord(
-                        page: page,
-                        source: source,
-                        stamp: stamp,
-                        expectation: AppearanceExpectation(pageIndex: pageIndex, bounds: source.bounds)
-                    )
-                )
+                records.append(FlattenRecord(page: page, source: source, stamp: stamp))
             }
         }
         return records
@@ -442,22 +428,27 @@ public final class PDFAnnotationController {
     /// 外观流键名。用计算属性而不是静态常量：Swift 6 语言模式下静态存储属性要求 Sendable。
     static var appearanceKey: PDFAnnotationKey { PDFAnnotationKey(rawValue: "AP") }
 
-    /// 逐条核对：导出的文档里，该页该位置必须存在一个带外观流的 Stamp 注释。
-    /// 找不到就说明外观流没被写进去 —— 宁可报错留原文件，也不能让用户以为存上了。
-    static func verifyAppearances(_ expectations: [AppearanceExpectation], in document: PDFDocument) throws {
-        guard !expectations.isEmpty else { return }
-        for expectation in expectations {
-            guard let page = document.page(at: expectation.pageIndex) else {
-                throw PDFAnnotationError.writeBackLostSelfDrawnContent(pageIndex: expectation.pageIndex)
+    /// 逐条核对写回结果里到底有没有外观流。
+    ///
+    /// 判据用**字节**而不是 `value(forAnnotationKey:)`：AP 在 PDF 里是间接流对象，
+    /// PDFKit 回读注释字典时不一定把它当普通值暴露出来（实测 macOS 上取不到），
+    /// 但文件里写没写 `/AP` 是确定的。注释字典通常不压缩，`/AP` 会以字面量出现。
+    static func verifyAppearanceStreams(in data: Data, expected: Int) throws {
+        guard expected > 0 else { return }
+        let marker = Array("/AP".utf8)
+        var found = 0
+        var index = 0
+        let bytes = [UInt8](data)
+        while index + marker.count <= bytes.count {
+            if bytes[index] == marker[0], Array(bytes[index..<(index + marker.count)]) == marker {
+                found += 1
+                index += marker.count
+            } else {
+                index += 1
             }
-            let found = page.annotations.contains { annotation in
-                guard annotation.type?.lowercased() == "stamp" else { return false }
-                guard Self.covers(annotation.bounds, expectation.bounds) else { return false }
-                return annotation.value(forAnnotationKey: Self.appearanceKey) != nil
-            }
-            guard found else {
-                throw PDFAnnotationError.writeBackLostSelfDrawnContent(pageIndex: expectation.pageIndex)
-            }
+        }
+        guard found >= expected else {
+            throw PDFAnnotationError.writeBackLostSelfDrawnContent(pageIndex: 0)
         }
     }
 

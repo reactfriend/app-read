@@ -5,11 +5,12 @@ import CoreGraphics
 #if canImport(PDFKit)
 import PDFKit
 
-/// 批注写回的真往返用例（macOS 可跑，iOS 侧走模拟器）。
+/// 批注写回的往返用例（macOS 跑 `swift test`，iOS 侧由模拟器编译兜底）。
 ///
 /// 覆盖 2026-12-22 修的三条：
-/// - B24 手绘写回后必须仍在文件里（靠外观流，而不是靠 PDFKit 不可序列化的自绘 `draw`）；
-/// - B29 手绘位图的坐标映射必须把笔迹落在位图内（映射错了就是一张透明图，等于没存）；
+/// - B24 手绘 / 签名写回后必须还看得见 —— 验收方式是把重开的页面**真的画一遍**再数像素，
+///   不信「注释对象还在」这种间接证据（自绘 `draw` 不可序列化就是这么漏的）；
+/// - B29 位图的坐标映射必须把笔迹落在位图内（映射错了就是一张全透明图，等于没存）；
 /// - B26 隐藏态下删除的注释不许在保存后复活。
 @MainActor
 final class AnnotationWriteBackTests: XCTestCase {
@@ -45,21 +46,21 @@ final class AnnotationWriteBackTests: XCTestCase {
         let reopened = try XCTUnwrap(PDFDocument(url: url), "写回后的文件打不开")
         let savedPage = try XCTUnwrap(reopened.page(at: 0))
         let types = savedPage.annotations.map { $0.type ?? "nil" }
-        let stamps = savedPage.annotations.filter { $0.type?.lowercased() == "stamp" }
-        XCTAssertEqual(stamps.count, 1, "写回后应留下一条图片注释，实际：\(types)")
-
-        let stamp = try XCTUnwrap(stamps.first)
-        XCTAssertNotNil(
-            stamp.value(forAnnotationKey: PDFAnnotationKey(rawValue: "AP")),
-            "图片注释没带外观流 —— 重开就是空白"
+        let stamp = try XCTUnwrap(
+            savedPage.annotations.first { $0.type?.lowercased() == "stamp" },
+            "写回后应留下一条图片注释，实际：\(types)"
         )
         XCTAssertTrue(
             PDFAnnotationController.covers(stamp.bounds, ink.bounds),
             "图片注释应落在原笔迹的位置，实际 \(stamp.bounds) vs \(ink.bounds)"
         )
+
+        let painted = Self.nonWhitePixelCount(page: savedPage)
+        print("[B24] ink 重开后绘制像素=\(painted) 注释类型=\(types) 字节含 AP=\(Self.markerCount(of: url, "/AP"))")
+        XCTAssertGreaterThan(painted, 50, "重开的页面里画不出笔迹 —— 文件里那条注释没有可渲染的外观")
     }
 
-    /// 签名走的是另一条取图路径（直接用 UIImage / NSImage），单独守一条。
+    /// 签名走另一条取图路径（直接用 UIImage / NSImage），单独守一条。
     func testSignatureSurvivesSaveAndReopen() throws {
         let url = try Self.makeBlankPDF()
         defer { try? FileManager.default.removeItem(at: url) }
@@ -69,12 +70,9 @@ final class AnnotationWriteBackTests: XCTestCase {
         let controller = PDFAnnotationController(document: document)
 
         let bitmap = try XCTUnwrap(Self.makeSignatureBitmap(), "构造签名位图失败")
-        let image = try XCTUnwrap(PDFAnnotationController.platformImage(from: bitmap))
-        let annotation = controller.addSignature(
-            image: image,
-            at: CGRect(x: 300, y: 200, width: 160, height: 60),
-            on: page
-        )
+        let image = try XCTUnwrap(PDFAnnotationController.platformImage(from: bitmap), "位图转平台图片失败")
+        let bound = CGRect(x: 300, y: 200, width: 160, height: 60)
+        _ = controller.addSignature(image: image, at: bound, on: page)
 
         _ = try controller.save(to: url)
 
@@ -84,8 +82,11 @@ final class AnnotationWriteBackTests: XCTestCase {
             savedPage.annotations.first { $0.type?.lowercased() == "stamp" },
             "签名没写回文件，实际：\(savedPage.annotations.map { $0.type ?? "nil" })"
         )
-        XCTAssertNotNil(stamp.value(forAnnotationKey: PDFAnnotationKey(rawValue: "AP")))
-        XCTAssertTrue(PDFAnnotationController.covers(stamp.bounds, annotation.bounds))
+        XCTAssertTrue(PDFAnnotationController.covers(stamp.bounds, bound))
+
+        let painted = Self.nonWhitePixelCount(page: savedPage)
+        print("[B24] signature 重开后绘制像素=\(painted) 字节含 AP=\(Self.markerCount(of: url, "/AP"))")
+        XCTAssertGreaterThan(painted, 20, "重开的页面里画不出签名")
     }
 
     // MARK: - B29：位图里真的画到了笔迹
@@ -181,17 +182,75 @@ final class AnnotationWriteBackTests: XCTestCase {
         return context.makeImage()
     }
 
+    /// 把页面（含注释）画进位图，数非白像素 —— 判的是用户重开后**看得见**什么。
+    static func nonWhitePixelCount(page: PDFPage) -> Int {
+        page.displaysAnnotations = true
+        let box: PDFDisplayBox = .mediaBox
+        let bounds = page.bounds(for: box)
+        let width = Int(bounds.width)
+        let height = Int(bounds.height)
+        guard width > 0, height > 0,
+              let context = CGContext(
+                data: nil,
+                width: width,
+                height: height,
+                bitsPerComponent: 8,
+                bytesPerRow: 0,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+              )
+        else { return 0 }
+
+        context.setFillColor(CGColor(gray: 1, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        page.draw(with: box, to: context)
+
+        guard let image = context.makeImage(),
+              let data = image.dataProvider?.data,
+              let bytes = CFDataGetBytePtr(data)
+        else { return 0 }
+
+        let length = CFDataGetLength(data)
+        var count = 0
+        var index = 0
+        while index + 4 <= length {
+            // 任一通道明显暗于白色就算画到了东西（笔迹是深色）
+            if bytes[index] < 160 || bytes[index + 1] < 160 || bytes[index + 2] < 160 {
+                count += 1
+            }
+            index += 4
+        }
+        return count
+    }
+
+    static func markerCount(of url: URL, _ marker: String) -> Int {
+        guard let data = try? Data(contentsOf: url) else { return 0 }
+        let needle = Array(marker.utf8)
+        let hay = [UInt8](data)
+        guard !needle.isEmpty else { return 0 }
+        var count = 0
+        var index = 0
+        while index + needle.count <= hay.count {
+            if hay[index] == needle[0], Array(hay[index..<(index + needle.count)]) == needle {
+                count += 1
+                index += needle.count
+            } else {
+                index += 1
+            }
+        }
+        return count
+    }
+
     /// 统计非全透明像素。位图上下文是 premultipliedLast，最后一个字节即 alpha。
     static func opaquePixelCount(_ image: CGImage) -> Int {
         guard let data = image.dataProvider?.data else { return 0 }
         let length = CFDataGetLength(data)
         guard let bytes = CFDataGetBytePtr(data) else { return 0 }
-        let bytesPerPixel = 4
         var count = 0
         var index = 0
-        while index + bytesPerPixel <= length {
+        while index + 4 <= length {
             if bytes[index + 3] > 0 { count += 1 }
-            index += bytesPerPixel
+            index += 4
         }
         return count
     }
