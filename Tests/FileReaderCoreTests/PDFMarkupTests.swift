@@ -11,7 +11,7 @@ final class PDFMarkupTests: XCTestCase {
     /// 文档 §6.2：quadPoints 顺序必须是左上、右上、左下、右下。
     func testQuadPointsOrder() {
         let bounds = CGRect(x: 10, y: 20, width: 100, height: 12)
-        let points = PDFAnnotationController.quadPoints(for: bounds).map { $0.cgPointValue }
+        let points = PDFAnnotationController.quadPoints(for: bounds).map(point(_:))
         XCTAssertEqual(points.count, 4)
         XCTAssertEqual(points[0], CGPoint(x: 10, y: 32))   // 左上
         XCTAssertEqual(points[1], CGPoint(x: 110, y: 32))  // 右上
@@ -74,6 +74,15 @@ final class PDFMarkupTests: XCTestCase {
     }
 
     // MARK: - 夹具
+
+    /// UIKit 侧叫 `cgPointValue`，AppKit 只有 `pointValue`；核心测试在 macOS 也跑，按平台分流。
+    private func point(_ value: NSValue) -> CGPoint {
+        #if canImport(UIKit)
+        return value.cgPointValue
+        #else
+        return value.pointValue
+        #endif
+    }
 
     static func makeDocument() -> PDFDocument? {
         let page = PDFPage()
