@@ -11,15 +11,16 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # 纯逻辑层：只 import Foundation，任何平台都能跑，几十秒出结果
+  # 纯逻辑层：只 import Foundation，任何平台都能跑，几十秒出结果。
+  # 用官方 swift 镜像，不用 swift-actions/setup-swift：后者内置一份 Ubuntu 白名单，
+  # ubuntu-latest 升到 26.04 后它会直接报 "Version \"26.04\" of Ubuntu is not supported"，
+  # 容器里跑则完全不受 runner 系统版本影响。
   pure:
-    name: 纯逻辑用例（Linux）
+    name: 纯逻辑用例（Linux 容器）
     runs-on: ubuntu-latest
+    container: swift:6.0
     steps:
       - uses: actions/checkout@v4
-      - uses: swift-actions/setup-swift@v2
-        with:
-          swift-version: "6.0"
       - name: swift test（FileReaderPure）
         run: swift test --parallel
       # 冒烟：在真实文件系统上跑完「导入→改名→移动→回收站→搜索→批量→撤销」，

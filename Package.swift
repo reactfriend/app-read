@@ -43,9 +43,13 @@ products.append(.library(name: "FileReaderUI", targets: ["FileReaderUI"]))
 // v3.1.1 依赖准入：三项证据齐全后才登记。
 // 只写在 macOS 分支里：Windows / Linux 的包图里没有它，纯逻辑层 `swift test`
 // 既不需要拉取、也不需要编译第三方源码。
-// ZIPFoundation：MIT、最新 release 0.9.21、平台声明 iOS 12 / macOS 10.13（§12 已核准）。
+// ZIPFoundation：MIT，用 Readium 维护的 3.x fork（`readium/ZIPFoundation`）。
+// 为什么不用 weichsel 上游：上游最新只到 0.9.21，而 Readium swift-toolkit 3.11.1
+// 依赖的是 readium fork 的 3.x；两个仓库同名、SwiftPM 的 package identity 都是
+// `zipfoundation`，同一个包图里装不下两个版本，Xcode 解析会直接报依赖冲突。
+// 3.x 的解包入口是 async 的（`unzipItem(at:to:...)`），调用方相应改成 await。
 packageDependencies.append(
-    .package(url: "https://github.com/weichsel/ZIPFoundation.git", from: "0.9.21")
+    .package(url: "https://github.com/readium/ZIPFoundation.git", from: "3.0.1")
 )
 
 targets.append(contentsOf: [
@@ -53,8 +57,8 @@ targets.append(contentsOf: [
         name: "FileReaderCore",
         dependencies: [
             "FileReaderPure",
-            // 文档 §12 依赖准入：MIT + 可编译 release tag（0.9.21）+ Package.swift 平台声明（iOS 12 / macOS 10.13）
-            .product(name: "ZIPFoundation", package: "ZIPFoundation")
+            // 文档 §12 依赖准入：MIT + 可编译 release tag（3.0.1）+ Package.swift 平台声明（macOS 11 / iOS 13）
+            .product(name: "ReadiumZIPFoundation", package: "ZIPFoundation")
         ],
         path: "Sources/FileReaderCore"
     ),

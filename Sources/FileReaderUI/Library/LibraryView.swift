@@ -864,7 +864,7 @@ struct DirectoryView: View {
     /// 解压到当前目录下与包同名的文件夹；重名就走「名称 1」。
     /// 失败或取消只回收本次新建的目录，不会连带删掉用户已有的同名文件夹。
     private func unzip(_ item: LibraryStore.Item) {
-        #if canImport(ZIPFoundation)
+        #if canImport(ReadiumZIPFoundation)
         guard unzipProgress == nil else { return }
 
         let folderName = ArchiveExtraction.destinationFolderName(
@@ -879,7 +879,7 @@ struct DirectoryView: View {
         Task { @MainActor in
             let result: Result<Void, Error> = await Task.detached(priority: .userInitiated) {
                 do {
-                    _ = try ArchiveService.unzip(archive: item.url, into: destination, progress: progress)
+                    _ = try await ArchiveService.unzip(archive: item.url, into: destination, progress: progress)
                     return .success(())
                 } catch {
                     return .failure(error)

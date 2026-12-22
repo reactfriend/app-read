@@ -77,11 +77,21 @@ public final class PDFAnnotationController {
 
     static func quadPoints(for bounds: CGRect) -> [NSValue] {
         [
-            NSValue(cgPoint: CGPoint(x: bounds.minX, y: bounds.maxY)),
-            NSValue(cgPoint: CGPoint(x: bounds.maxX, y: bounds.maxY)),
-            NSValue(cgPoint: CGPoint(x: bounds.minX, y: bounds.minY)),
-            NSValue(cgPoint: CGPoint(x: bounds.maxX, y: bounds.minY))
+            pointValue(CGPoint(x: bounds.minX, y: bounds.maxY)),
+            pointValue(CGPoint(x: bounds.maxX, y: bounds.maxY)),
+            pointValue(CGPoint(x: bounds.minX, y: bounds.minY)),
+            pointValue(CGPoint(x: bounds.maxX, y: bounds.minY))
         ]
+    }
+
+    /// `NSValue` 打包 CGPoint 的初始化器在两端标签不同：UIKit 是 `cgPoint:`，
+    /// AppKit 是 `point:`。Core 会被 macOS 上的 `swift test` 一起编译，必须分流。
+    private static func pointValue(_ point: CGPoint) -> NSValue {
+        #if canImport(UIKit)
+        return NSValue(cgPoint: point)
+        #else
+        return NSValue(point: point)
+        #endif
     }
 
     // MARK: - 文本旁注

@@ -1,8 +1,8 @@
 import Foundation
 import FileReaderPure
 
-#if canImport(ZIPFoundation)
-import ZIPFoundation
+#if canImport(ReadiumZIPFoundation)
+import ReadiumZIPFoundation
 
 /// 解压进度与取消的线程安全包装。
 ///
@@ -46,7 +46,7 @@ public enum ArchiveService {
         archive: URL,
         into destination: URL,
         progress: ArchiveProgressBox? = nil
-    ) throws -> Outcome {
+    ) async throws -> Outcome {
         let fileManager = FileManager.default
         let existed = fileManager.fileExists(atPath: destination.path)
         if !existed {
@@ -54,7 +54,8 @@ public enum ArchiveService {
         }
 
         do {
-            try fileManager.unzipItem(at: archive, to: destination, progress: progress?.progress)
+            // ZIPFoundation 3.x（Readium fork）的解包入口是 async 的
+            try await fileManager.unzipItem(at: archive, to: destination, progress: progress?.progress)
         } catch {
             if ArchiveExtraction.shouldRemoveOnFailure(createdDestination: !existed) {
                 try? fileManager.removeItem(at: destination)
