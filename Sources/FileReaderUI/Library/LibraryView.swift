@@ -234,12 +234,23 @@ struct DirectoryView: View {
 
     // MARK: - 导入与弹窗
 
+    /// 导入白名单。Word 文档没有现成的 `UTType` 常量，按扩展名取；取不到就不放进白名单。
+    /// 末尾的 `.item` 保留原行为，让系统仍可选出其它格式。
+    private var importContentTypes: [UTType] {
+        var types: [UTType] = [.pdf, .plainText, .zip, .spreadsheet]
+        for ext in ["doc", "docx"] {
+            if let type = UTType(filenameExtension: ext) { types.append(type) }
+        }
+        types.append(.item)
+        return types
+    }
+
     /// 第二层：内容 + 导入 + 同名冲突 + 各类提示
     private var libraryAlerts: some View {
         coreContent
             .fileImporter(
                 isPresented: $isImporting,
-                allowedContentTypes: [.pdf, .plainText, .zip, .spreadsheet, .wordProcessing, .item],
+                allowedContentTypes: importContentTypes,
                 allowsMultipleSelection: true
             ) { result in
                 handleImport(result)
