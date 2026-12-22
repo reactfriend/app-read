@@ -16,3 +16,6 @@ Package.resolved
 .vscode/
 .idea/
 *.swp
+# 模拟器截图与编译日志：CI artifact 里取，不入库
+shots/
+shots2/

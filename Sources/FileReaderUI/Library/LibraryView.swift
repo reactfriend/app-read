@@ -49,6 +49,8 @@ struct DirectoryView: View {
     @State private var moveTarget: LibraryStore.Item?
     @State private var infoTarget: LibraryStore.Item?
     @State private var sharePayload: SharePayload?
+    /// 文件夹网格点开哪一层：用值驱动跳转，网格里就不必塞 NavigationLink（List 会给它补箭头）
+    @State private var folderToOpen: URL?
 
     /// 全局搜索（文档 §5）：查询串、结果、以及丢弃过期结果的令牌
     @State private var searchQuery = ""
@@ -99,6 +101,9 @@ struct DirectoryView: View {
             .overlay { overlayContent }
             .toolbar { mainToolbar }
             .task { store.reload() }
+            .navigationDestination(item: $folderToOpen) { url in
+                DirectoryView(directoryURL: url)
+            }
             .fullScreenCover(item: $openFile) { file in
                 ReaderView(fileURL: file.url)
             }
@@ -410,7 +415,8 @@ struct DirectoryView: View {
                 Section("文件夹") {
                     FolderGrid(
                         folders: store.folders,
-                        menu: { AnyView(folderMenu($0)) }
+                        menu: { AnyView(folderMenu($0)) },
+                        onOpen: { folderToOpen = $0.url }
                     )
                     .padding(.vertical, 4)
                 }
@@ -1228,6 +1234,7 @@ private struct FolderGrid: View {
 
     let folders: [LibraryStore.Item]
     let menu: (LibraryStore.Item) -> AnyView
+    let onOpen: (LibraryStore.Item) -> Void
 
     private let columns = [
         GridItem(.flexible(), spacing: Tokens.Spacing.m),
@@ -1237,8 +1244,10 @@ private struct FolderGrid: View {
     var body: some View {
         LazyVGrid(columns: columns, alignment: .leading, spacing: Tokens.Spacing.m) {
             ForEach(folders) { folder in
-                NavigationLink {
-                    DirectoryView(directoryURL: folder.url)
+                // 用 Button 而不是 NavigationLink：List 会给行里的链接补一个箭头，
+                // 那个箭头会落在两列网格的卡片外面，看着像多出来的控件。
+                Button {
+                    onOpen(folder)
                 } label: {
                     FolderGridCell(item: folder)
                 }
