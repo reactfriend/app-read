@@ -405,7 +405,8 @@ public final class PDFAnnotationController {
             guard let page = document.page(at: pageIndex) else { continue }
             let candidates = page.annotations.filter { $0 is InkPDFAnnotation || $0 is SignaturePDFAnnotation }
             for source in candidates {
-                guard let image = Self.renderImage(for: source) else {
+                guard let bitmap = Self.renderBitmap(for: source),
+                      let image = Self.platformImage(from: bitmap) else {
                     revertFlatten(records)
                     throw PDFAnnotationError.writeBackLostSelfDrawnContent(pageIndex: pageIndex)
                 }
@@ -473,51 +474,74 @@ public final class PDFAnnotationController {
         return overlap.width * overlap.height >= expectedArea * 0.5
     }
 
-    #if canImport(UIKit)
+    // MARK: - 位图渲染（纯 CoreGraphics，跨平台同一份）
+
     /// 自绘注释 → 位图。手绘按 4 倍采样渲染（矢量已经保不住，至少别糊）。
-    static func renderImage(for annotation: PDFAnnotation) -> UIImage? {
+    ///
+    /// 故意不用 `UIGraphicsImageRenderer`：只有纯 CoreGraphics 才能让 macOS 跑同一条渲染链路，
+    /// 而 macOS 是唯一能在 CI 里把「保存 → 重开 → 外观流还在」真跑一遍的地方。
+    static func renderBitmap(for annotation: PDFAnnotation) -> CGImage? {
         if let ink = annotation as? InkPDFAnnotation {
-            return renderInk(ink)
+            return renderInkBitmap(ink)
         }
         if let signature = annotation as? SignaturePDFAnnotation {
-            return signature.image
+            return signature.cgImage
         }
         return nil
     }
 
-    private static func renderInk(_ annotation: InkPDFAnnotation) -> UIImage? {
+    private static func renderInkBitmap(_ annotation: InkPDFAnnotation) -> CGImage? {
         let bounds = annotation.bounds
-        guard bounds.width > 0, bounds.height > 0 else { return nil }
+        guard bounds.width >= 1, bounds.height >= 1 else { return nil }
 
         let scale: CGFloat = 4
-        let size = CGSize(width: bounds.width * scale, height: bounds.height * scale)
-        let format = UIGraphicsImageRendererFormat.default()
-        format.opaque = false
-        format.scale = 1
-        let renderer = UIGraphicsImageRenderer(size: size, format: format)
+        let width = Int((bounds.width * scale).rounded(.up))
+        let height = Int((bounds.height * scale).rounded(.up))
+        guard width > 0, height > 0,
+              let context = CGContext(
+                data: nil,
+                width: width,
+                height: height,
+                bitsPerComponent: 8,
+                bytesPerRow: 0,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+              )
+        else { return nil }
 
-        return renderer.image { context in
-            let cg = context.cgContext
-            cg.scaleBy(x: scale, y: scale)
-            // 笔迹点位是 PDF 页坐标（y 轴向上），位图是 y 轴向下：
-            // 先把 (x, y) 映射到 ((x-minX), (maxY-y))，再按页坐标直接描边。
-            cg.translateBy(x: -bounds.minX, y: bounds.maxY)
-            cg.scaleBy(x: 1, y: -1)
-            cg.setLineCap(.round)
-            cg.setLineJoin(.round)
-            cg.setStrokeColor(annotation.strokeColor.cgColor)
-            for stroke in annotation.strokes where stroke.points.count > 1 {
-                cg.setLineWidth(stroke.lineWidth)
-                cg.beginPath()
-                cg.move(to: stroke.points[0])
-                for point in stroke.points.dropFirst() {
-                    cg.addLine(to: point)
-                }
-                cg.strokePath()
+        // 位图上下文默认 y 轴向上；先翻成「左上角原点、y 轴向下」，再做缩放与页坐标映射。
+        // 笔迹点位是 PDF 页坐标（y 轴向上）：(x, y) → ((x - minX) * s, (maxY - y) * s)。
+        context.translateBy(x: 0, y: CGFloat(height))
+        context.scaleBy(x: 1, y: -1)
+        context.scaleBy(x: scale, y: scale)
+        context.translateBy(x: -bounds.minX, y: bounds.maxY)
+        context.scaleBy(x: 1, y: -1)
+
+        context.setLineCap(.round)
+        context.setLineJoin(.round)
+        context.setStrokeColor(annotation.strokeColor.cgColor)
+        for stroke in annotation.strokes where stroke.points.count > 1 {
+            context.setLineWidth(stroke.lineWidth)
+            context.beginPath()
+            context.move(to: stroke.points[0])
+            for point in stroke.points.dropFirst() {
+                context.addLine(to: point)
             }
+            context.strokePath()
         }
+        return context.makeImage()
     }
-    #endif
+
+    /// CGImage → 平台图片，供 PDFKit 的外观流使用。
+    static func platformImage(from cgImage: CGImage) -> PlatformImage? {
+        #if canImport(UIKit)
+        return UIImage(cgImage: cgImage, scale: 1, orientation: .up)
+        #elseif canImport(AppKit)
+        return NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
+        #else
+        return nil
+        #endif
+    }
 
     static func atomicWrite(_ data: Data, to url: URL) throws {
         let directory = url.deletingLastPathComponent()
@@ -637,6 +661,9 @@ public final class SignaturePDFAnnotation: PDFAnnotation {
         super.init(coder: coder)
     }
 
+    /// 供写回生成外观流用；与 `draw` 共用同一份取图逻辑，避免两处各写一遍。
+    var cgImage: CGImage? { Self.cgImage(from: image) }
+
     public override func draw(with box: PDFDisplayBox, in context: CGContext) {
         context.saveGState()
         defer { context.restoreGState() }
@@ -649,8 +676,7 @@ public final class SignaturePDFAnnotation: PDFAnnotation {
         context.draw(cgImage, in: CGRect(origin: .zero, size: bounds.size))
     }
 
-    private static func cgImage(from image: PlatformImage) -> CGImage? {
-        #if canImport(UIKit)
+    private static func cgImage(from image: PlatformImage) -> CGImage? {        #if canImport(UIKit)
         return image.cgImage
         #elseif canImport(AppKit)
         return image.cgImage(forProposedRect: nil, context: nil, hints: nil)
