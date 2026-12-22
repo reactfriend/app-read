@@ -479,7 +479,14 @@ public struct PDFReaderView: View {
         // 只刷新页数、不动页码：打开等于把上次进度清零会让「最近阅读」丢掉位置
         store.markOpened(fileURL: fileURL, pageCount: document.pageCount)
         // 打开时消费一次：上次崩溃留下的标记只提示、不提供恢复（文档 §6.3）
-        notice = store.consumeCrashNotice(for: fileURL)
+        let crashNotice = store.consumeCrashNotice(for: fileURL)
+        // 加密文档写回会丢掉打开密码（B25），保存入口只能拒绝。开卷就说清楚，别让用户白画一通
+        if document.isEncrypted {
+            let encryptedNotice = "这份 PDF 有密码保护，批注可以看但不能写回文件"
+            notice = crashNotice.map { "\($0) · \(encryptedNotice)" } ?? encryptedNotice
+        } else {
+            notice = crashNotice
+        }
     }
 
     private func recordProgress(pageIndex: Int, pageCount total: Int) {

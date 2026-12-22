@@ -4,6 +4,7 @@
 - 取证方式：源码逐处走查（行号可回到原文件核对）+ Windows 本机 `swift test` 纯逻辑层 71 例实跑
 - 未覆盖：UI 层未在 iOS 真机/模拟器运行（本机无 Xcode）。标 ⚠️ 的条目属「代码级可判定、未实机复现」，其余均可由现有单测或纯逻辑层补测验证
 - 分级：**P0** 数据丢失或核心承诺失效；**P1** 用户可感知的流程断裂；**P2** 边界、健壮性与体验瑕疵
+- 复查（2026-12-22）：逐文件静态读码，新增 **B24–B36**（见「C2. 静态复查新增」）。未运行 App，全部为代码级判定；其中 B24/B25/B26/B29 需一次模拟器动作确认。
 
 ## 修复进度（2026-12-21）
 
@@ -209,6 +210,113 @@
 
 ---
 
+## C2. 静态复查新增（2026-12-22，B24–B36）
+
+> 复查方式：逐文件读源码（Pure / Core / UI 三层），不运行 App。标「需实测」的条目是读码可判定、但最终结论要一次真机/模拟器动作确认。
+
+### 修复状态（2026-12-22 晚，B24 → B25 → B26 → B29）
+
+| 条目 | 状态 | 改了什么 | 验证到哪一步 |
+|---|---|---|---|
+| B24 | 已改码，**未编译未实测** | `save(to:)` 前把 ink / signature 渲染成位图，换成系统 `.stamp` 注释并写 `/AP`；写完从导出字节里回读，逐条核对「该页该位置有带外观流的 Stamp」，对不上就抛错并回滚内存文档，原文件不动 | 语法解析通过；PDFKit 代码在 Windows 上整文件编译出局，`/AP` 是否被 PDFKit 接受需一次模拟器动作 |
+| B25 | 已改码，**未编译未实测** | `save(to:)` 第一行拦 `document.isEncrypted`（在解锁后仍为 true），抛 `writeBackUnsupportedEncrypted`；阅读器开卷时就把「这份 PDF 有密码保护，批注可以看但不能写回文件」写进非阻塞提示 | 同上；拒绝了 `CGPDFContext` 重加密方案（会栅格化、丢文本层） |
+| B26 | 已改码，**未编译未实测** | 三条删除路径统一走 `forget(_:)`；顺带修掉同一根因的第二半——隐藏态下删除后 `removed == 0` 导致 `hasUnsavedChanges` 不置位（现在按暂存命中数置位） | 同上 |
+| B29 | 已改码，**未编译未实测** | `InkPDFAnnotation.draw` 去掉 `translateBy(bounds.minX, minY)`，直接按页坐标描边；依据 Apple 文档「`draw(with:in:)` 用页空间坐标、原点在页左下角」，签名那条（平移到 bounds 原点 + 局部坐标）等价，不动 | 同上 |
+
+### B24 手绘与签名写回文件后消失
+
+- 位置：`PDFAnnotationController.swift:318`（`save(to:)`）、`:390` `InkPDFAnnotation`、`:430` `SignaturePDFAnnotation`
+- 事实：手绘与签名是自绘子类，画面来自 `override func draw(with:in:)`；PDFKit 序列化只写注释字典（类型 / 矩形 / 颜色 / contents），不写自定义绘制。重开文件后系统按 `/Ink`、`/Stamp` 类型绘制，没有笔画列表、没有 `/AP` 外观流 → 空白。
+- 为什么现有校验没抓到：`save` 只比 `annotationCount` 数量，注释对象本身被序列化了，数量一致就判「保存成功」。
+- 后果：用户点「保存批注」看到「批注已保存」，手绘和签名当场还在（同一内存文档），关掉重开就没了。`Tests/FileReaderCoreTests/PDFMarkupTests` 没有 save→重载 的往返用例，所以一直没暴露。
+- 修法：写回前把 ink / stamp 渲染成位图，改用系统 `.stamp` 注释并把图放进 `/AP`（或直接压平成页面内容流）；校验从「数量」改成「逐条核对类型 + 是否有可绘制外观」。补一条「加签名 → save → 新 `PDFDocument(url:)` → 断言该页注释可见」的用例。
+- 验证：模拟器 5 秒可复现（加签名 → 保存 → 关 → 重开）。
+
+### B25 加密 PDF 保存批注后不再有密码
+
+- 位置：`PDFAnnotationController.swift:318-337`
+- 事实：`document.dataRepresentation()` 输出的是**已解密**内容，写回时没有任何重新加密步骤，`atomicWrite` 直接原子替换原文件。
+- 后果：用户为一份合同设了打开密码，加个高亮保存一次，文件就变成人人可开。
+- 修法：缓存解锁时输入的密码，写回后用 `CGPDFContextCreate` 带密码重加密；实现不了就先挡住——对 `isEncrypted` 文档禁用写回，提示「受密码保护的 PDF 暂不支持保存批注，可另存副本」。
+
+### B26 隐藏批注状态下删除的注释，保存时会复活
+
+- 位置：`PDFAnnotationController.swift:202` `remove(_:from:)`
+- 事实：`removeGroup`（`:211`）和批量 `remove([...])`（`:230`）都会同步清 `hiddenAnnotations`，**单条 `remove` 不会**。隐藏时注释已经从 page 上摘下、躺在 `hiddenAnnotations` 里，单条删除只从 page 上移除（本来就不在），保存前 `restoreHiddenAnnotations()` 又把它加回去。
+- 触发：工具条「隐藏批注」→ 打开批注列表删一条 → 保存。
+- 后果：删掉的注释回来了，且 `hasUnsavedChanges` 让用户以为改动已生效。
+- 修法：抽一个 `forget(_ annotation:)`，三个删除入口都调用。
+
+### B27 回收站恢复时改名/换位置，阅读进度与文件级设置不跟随
+
+- 位置：`SettingsView.swift:264` `RecycleBinView.restore`
+- 事实：三种结果里 `.renamed`、`.fellBackToRoot` 都会落到新路径，但恢复流程只弹提示，没有 `PersistenceCascade.rekey(from: entry.originalRelativePath, to: 新路径)`，也没有 `settingsStore.rekey`。
+- 后果：文件回来了，但「读到第几页」和该文件的字号 / 主题都没了；下次启动 `reconcile` 还会把旧记录当孤儿删掉。与 §4.4「改名保留阅读记忆」的口径冲突。
+- 修法：三种 outcome 统一拿实际落位 URL 与原相对路径做一次 rekey（文件夹带 `isDirectory`）。
+
+### B28 `SettingsStore` 多实例，改名时用陈旧副本 rekey
+
+- 位置：`LibraryView.swift:31`、`PDFReaderView.swift:19`、`SettingsView.swift:10` / `:160` 各自 `SettingsStore()`
+- 事实：每个实例在 `init` 时把 `overrides` 读成一份内存副本，`persist()` 全量覆写 JSON。阅读器里 `setOverride` 只更新它自己那份；返回文件库后 `settingsStore.rekey(...)` 用的是 LibraryView 那份旧副本 —— 里面没有刚写入的键，`mapping` 为空直接 return，UserDefaults 保持旧键。
+- 后果：刚在阅读器里调好的字号，改名后新名字打开回到全局字号；旧路径键变成永远不会被清的死键。
+- 修法：单一数据源 —— 由 App 层建一个 `SettingsStore` 经 environment 下发（或单例），禁止视图内各自 `SettingsStore()`；`rekey` 前至少强制从 `defaults` 重读一次。
+
+### B29 手绘笔迹位置整体偏移
+
+- 位置：`PDFAnnotationController.swift:408-426` `InkPDFAnnotation.draw`
+- 事实：点位 `view.convert(_:to: page)` 是**页坐标**，`addInk` 的 `bounds` 也由页坐标算出；`draw` 里先 `translateBy(bounds.minX, bounds.minY)` 再用页坐标点——平移和坐标空间不自洽。对照 `SignaturePDFAnnotation.draw`（同样先平移，但用 `CGRect(origin: .zero, size:)` 相对坐标），两者必有一处错，且手绘一定多偏一个 `bounds` 原点。
+- 后果：离页面左下角越远，落笔位置偏得越多（右下角画的线可能落到页面外）。
+- 修法：`draw` 里去掉 `translateBy`（直接用页坐标），或把 `InkStroke.points` 改成相对 `bounds` 的局部坐标。两者选一并写进注释，签名与手绘保持同一约定。
+- 验证：模拟器画一笔即可看出偏移量。
+
+### B30 回收站清单损坏重建时，用修改时间冒充删除时间
+
+- 位置：`TrashStore.rebuildEntriesFromDirectory`
+- 事实：`manifest.json` 读不出来时按目录内容重建条目，`deletedAt` 取文件的 `contentModificationDate`。
+- 后果：一个半年前就不再改动的文件，重建后立刻被判超过 30 天 → 启动时 `purgeExpired` 真删。清单损坏是小概率，但后果是永久删除。
+- 修法：重建的条目 `deletedAt` 统一取 `Date()`（从今天开始重新计时），并在提示里说明「回收站索引已重建，保留期从今天重新计算」。
+
+### B31 「移动到」没有候选时永远转圈
+
+- 位置：`MoveTargetPicker.swift:73` `if nodes.isEmpty { FRLoadingView() }`
+- 触发：根目录只有一个文件夹而要移动它；或候选全被 `FolderIndex.folders(excluding:)` 剔掉。
+- 后果：无限 Loading，没有空态和出口（只能下滑关闭面板）。
+- 修法：分开「加载中」与「加载完但没有合法目标」，后者给 `FREmptyState("没有可移动到的文件夹")`。
+
+### B32 保存批注返回后，文件库列表不刷新
+
+- 位置：`LibraryView.swift:107`（`.fullScreenCover(item: $openFile)`），对比 `RecentView.swift:79` 有 `onChange(of: openedFile == nil) { reload() }`
+- 后果：刚写完批注的文件仍显示旧体积 / 旧修改时间，用户会怀疑没保存。
+- 修法：照 RecentView 加一条 onChange reload。
+
+### B33 根目录 30 项上限可绕过
+
+- 位置：`ImportLimits.validateRootCount`（`:42`）只被 `LibraryStore.importFiles` 与 `createFolder` 调用
+- 触发：回收站恢复到根目录、把项目「移动到」根目录、撤销一次「移出根目录」。
+- 后果：规格 §4.2 的上限只在导入路径成立。
+- 修法：`FileOperator.move` 目标为根时、`TrashStore.restore` 的 fallback 分支都校验一次；或在规格里明确写「恢复 / 移动不受 30 项限制」并让 UI 文案一致。
+
+### B34 名称长度按「字符」算，不按 UTF-8 字节
+
+- 位置：`FileNaming.sanitize`（`:44` `prefix(maxNameLength)`）、`uniqueName`（追加 ` 1` 后不再校验长度）
+- 事实：APFS 单段上限 255 **字节**。80 个 4 字节 emoji = 320 字节，`copyItem` 直接抛 `ENAMETOOLONG`；`uniqueName` 的结果也会突破自家 80 字符规则。
+- 后果：这类文件名导入失败，提示是系统英文错误。
+- 修法：截断统一按 `utf8.count`（保留扩展名），`uniqueName` 生成后仍要满足上限；补一条纯逻辑单测（Windows 可跑）。
+
+### B35 ZIP 解压的安全校验函数没被使用
+
+- 位置：`ArchiveExtraction.safeRelativePath` / `isSkippable` 有实现有单测，但 `ArchiveService.unzip` 直接调 `fileManager.unzipItem(at:to:)`
+- 事实：zip-slip 的实际防护完全依赖 ZIPFoundation 自身，我们自己写的那层是死代码；包内若是「单个顶层文件夹」，解出来会多套一层同名目录。
+- 修法：要么把过滤接到解压前（先读条目清单再决定），要么删掉这两个函数并把口径写进注释；顺带处理「包内只有一层目录」的解包扁平化。
+
+### B36 撤销栈跨目录不共享
+
+- 位置：`LibraryUndoStore` 是 `DirectoryView` 的 `@State`（`LibraryView.swift:33`），而 `DirectoryView` 每个目录一个实例
+- 后果：根目录删了文件，进入子文件夹后「撤销」按钮消失；同一份栈也不跨 App 重启。
+- 修法：提升到 `RootTabView` 级共享实例；重启不持久化可以接受，但要在规格里写明。
+
+---
+
 ## D. 查过、确认不是 bug 的点（避免重复排查）
 
 | 点 | 结论 |
@@ -233,6 +341,13 @@
 6. **B10 / B11 / B14 / B15 / B16**（搜索、多选、ZIP、收件箱、30 条上限）
 7. **B18–B23**（格式与体验，按版本排）
 
+### 2026-12-22 复查后的插入位置
+
+- **最前**：**B24**（手绘/签名保存即丢）—— 一句话就能实测，一次过后就能确认是"验收即失败"级别；确认成立后再排 **B26**（删除复活）与 **B25**（加密丢失），三条都在批注写回这一块，一起改。
+- 其次：**B27 + B28**（恢复/改名后进度与设置不跟随）—— 与用户反复强调的「改名要保留阅读记忆」是同一条线，和 B08 一起收口。
+- 再次：**B29**（笔迹偏移）—— 与 B24 同文件，改 B24 时顺手对齐坐标约定。
+- 其余：**B30–B36** 归入常规体验与规格对齐。
+
 ## F. 哪些能在 Windows 上直接验证
 
 | 条目 | 验证方式 |
@@ -242,3 +357,8 @@
 | B15 | 纯层 `InboxIntake` 可本机实测（14 例 + harness 8 项）；`onOpenURL` 实际投递必须真机/模拟器 |
 | B18（EPUB） | 纯层 `EpubLocation` / `EpubStyle` 本机实测（11 例 + harness 11 项）；**Readium 渲染必须 macOS + 模拟器**，本机只能语法解析 |
 | B03、B05、B06、B07、B17、B21、B22 | 必须真机或模拟器（PDFKit / SwiftUI 行为），本机只能做到「代码级判定」 |
+| B34 | 纯逻辑（`FileNaming`），本机 `scripts/test-pure.ps1` 可跑，能先写成失败用例 |
+| B24、B25、B26、B29 | PDFKit 行为，必须模拟器/真机；本机只能确认代码路径与"校验无法覆盖" |
+| B27、B28、B30、B31、B32、B33、B35、B36 | 需 UI 或 SwiftData，本机只能做代码级判定；B33/B35 的规则部分可下沉纯层后测 |
+
+

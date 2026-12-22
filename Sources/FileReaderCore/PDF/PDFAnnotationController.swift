@@ -200,10 +200,27 @@ public final class PDFAnnotationController {
 
     @discardableResult
     public func remove(_ annotation: PDFAnnotation, from page: PDFPage) -> Bool {
-        guard page.annotations.contains(where: { $0 === annotation }) else { return false }
-        page.removeAnnotation(annotation)
+        let onPage = page.annotations.contains(where: { $0 === annotation })
+        // B26：隐藏态下注释不在页面上，而在隐藏暂存里。只摘页面等于什么都没做，
+        // 保存前 `restoreHiddenAnnotations` 会把它原样加回来 —— 用户以为删了，重开又出现。
+        let wasStaged = forget(annotation)
+        guard onPage || wasStaged else { return false }
+        if onPage { page.removeAnnotation(annotation) }
         hasUnsavedChanges = true
         return true
+    }
+
+    /// 把某个注释从「隐藏暂存」里抹掉。三条删除路径共用，避免再漏一条。
+    /// - Returns: 是否真的在暂存里找到了它（只有隐藏态才可能为 true）。
+    @discardableResult
+    private func forget(_ annotation: PDFAnnotation) -> Bool {
+        let id = ObjectIdentifier(annotation)
+        var found = false
+        for (index, list) in hiddenAnnotations where list.contains(where: { ObjectIdentifier($0) == id }) {
+            found = true
+            hiddenAnnotations[index] = list.filter { ObjectIdentifier($0) != id }
+        }
+        return found
     }
 
     /// 按 groupId 删除整组（一行一条 annotation 的高亮靠它整体删除）。
@@ -218,11 +235,15 @@ public final class PDFAnnotationController {
                 removed += 1
             }
         }
+        // 隐藏态下整组都在暂存里，页面上一处都摘不到 —— 不按暂存计数就会漏标「有改动」
+        var stagedRemoved = 0
         hiddenAnnotations = hiddenAnnotations.mapValues { list in
-            list.filter { $0.userName != key }
+            let kept = list.filter { $0.userName != key }
+            stagedRemoved += list.count - kept.count
+            return kept
         }
-        if removed > 0 { hasUnsavedChanges = true }
-        return removed
+        if removed > 0 || stagedRemoved > 0 { hasUnsavedChanges = true }
+        return removed + stagedRemoved
     }
 
     /// 批量删除（批注列表的「全部删除」用）。按对象标识匹配，不受类型判断影响。
@@ -239,11 +260,14 @@ public final class PDFAnnotationController {
                 removed += 1
             }
         }
+        var stagedRemoved = 0
         hiddenAnnotations = hiddenAnnotations.mapValues { list in
-            list.filter { !targets.contains(ObjectIdentifier($0)) }
+            let kept = list.filter { !targets.contains(ObjectIdentifier($0)) }
+            stagedRemoved += list.count - kept.count
+            return kept
         }
-        if removed > 0 { hasUnsavedChanges = true }
-        return removed
+        if removed > 0 || stagedRemoved > 0 { hasUnsavedChanges = true }
+        return removed + stagedRemoved
     }
 
     /// 列出某组的所有标注（用于整组改色、整组高亮态展示）。
@@ -312,12 +336,27 @@ public final class PDFAnnotationController {
         public let byteCount: Int
     }
 
-    /// 写回流程：强制恢复显隐 → 导出 → 重新加载校验批注数 → 同目录副本 → 原子替换。
+    /// 写回流程：强制恢复显隐 → 自绘注释转外观流 → 导出 → 重新加载校验 → 同目录副本 → 原子替换。
     /// 校验不一致时抛错且**不覆盖原文件**。
+    ///
+    /// 两条硬约束：
+    /// - 加密文档不写回（B25）：`dataRepresentation()` 输出已解密内容，写回等于把打开密码去掉；
+    /// - 手绘 / 签名必须先转成带外观流的图片注释（B24）：PDFKit 只序列化注释字典，不写自定义 `draw`，
+    ///   不转的话文件里留下两个空注释，重开就是「保存成功但笔迹全没了」。
     @discardableResult
     public func save(to url: URL) throws -> SaveReceipt {
+        // 先拦加密文档再动任何状态：这一步注定失败，不该留下「显隐被强制打开」的副作用
+        guard !document.isEncrypted else {
+            throw PDFAnnotationError.writeBackUnsupportedEncrypted
+        }
+
         restoreHiddenAnnotations()
         isAnnotationDisplayEnabled = true
+
+        // 自绘注释换了身份再序列化，写完必须换回来：屏幕上的绘制仍靠子类的 `draw`，
+        // 文件里留下的才是带外观流的图片注释。
+        let flattened = try flattenSelfDrawnAnnotations()
+        defer { revertFlatten(flattened) }
 
         let expected = annotationCount
         guard let data = document.dataRepresentation() else {
@@ -330,11 +369,155 @@ public final class PDFAnnotationController {
         guard actual == expected else {
             throw PDFAnnotationError.writeBackVerificationFailed(expected: expected, actual: actual)
         }
+        // 数量对不代表画得出来：逐个确认转出来的图片注释带上了外观流
+        try Self.verifyAppearances(flattened.map(\.expectation), in: reloaded)
 
         try Self.atomicWrite(data, to: url)
         hasUnsavedChanges = false
         return SaveReceipt(annotationCount: actual, byteCount: data.count)
     }
+
+    // MARK: - 自绘注释 → 外观流（B24）
+
+    /// 一条自绘注释的转换记录，失败时用它把内存文档换回去。
+    private struct FlattenRecord {
+        let page: PDFPage
+        let source: PDFAnnotation
+        let stamp: PDFAnnotation
+        /// 校验用：写回后应能在这一页、这个矩形上找到带外观流的图片注释
+        let expectation: AppearanceExpectation
+    }
+
+    struct AppearanceExpectation: Equatable {
+        let pageIndex: Int
+        let bounds: CGRect
+    }
+
+    /// 手绘 / 签名是自绘子类（`InkPDFAnnotation` / `SignaturePDFAnnotation`），
+    /// 画面来自 `draw(with:in:)`，PDFKit 序列化时不写这部分 —— 写回前必须换成图片注释。
+    ///
+    /// - Note: 只在 UIKit 上做渲染（iOS 是唯一出货平台）。macOS 走 `swift test`，这条路径直接跳过。
+    /// - Throws: 渲染不出位图时直接失败（并把已换掉的部分还原）。跳过等于让那条笔迹在文件里蒸发。
+    private func flattenSelfDrawnAnnotations() throws -> [FlattenRecord] {
+        #if canImport(UIKit)
+        var records: [FlattenRecord] = []
+        for pageIndex in 0..<document.pageCount {
+            guard let page = document.page(at: pageIndex) else { continue }
+            let candidates = page.annotations.filter { $0 is InkPDFAnnotation || $0 is SignaturePDFAnnotation }
+            for source in candidates {
+                guard let image = Self.renderImage(for: source) else {
+                    revertFlatten(records)
+                    throw PDFAnnotationError.writeBackLostSelfDrawnContent(pageIndex: pageIndex)
+                }
+                let stamp = PDFAnnotation(bounds: source.bounds, forType: .stamp, withProperties: nil)
+                stamp.userName = source.userName
+                if let contents = source.contents { stamp.contents = contents }
+                // 外观流是 PDF 里真正被渲染的东西；`setValue` 的返回值在部分系统上不可靠，
+                // 是否真的写进去了由 `verifyAppearances` 从导出的字节里回读判定。
+                _ = stamp.setValue(image, forAnnotationKey: Self.appearanceKey)
+
+                page.removeAnnotation(source)
+                page.addAnnotation(stamp)
+                records.append(
+                    FlattenRecord(
+                        page: page,
+                        source: source,
+                        stamp: stamp,
+                        expectation: AppearanceExpectation(pageIndex: pageIndex, bounds: source.bounds)
+                    )
+                )
+            }
+        }
+        return records
+        #else
+        return []
+        #endif
+    }
+
+    private func revertFlatten(_ records: [FlattenRecord]) {
+        for record in records.reversed() {
+            record.page.removeAnnotation(record.stamp)
+            record.page.addAnnotation(record.source)
+        }
+    }
+
+    /// 外观流键名。用计算属性而不是静态常量：Swift 6 语言模式下静态存储属性要求 Sendable。
+    static var appearanceKey: PDFAnnotationKey { PDFAnnotationKey(rawValue: "AP") }
+
+    /// 逐条核对：导出的文档里，该页该位置必须存在一个带外观流的 Stamp 注释。
+    /// 找不到就说明外观流没被写进去 —— 宁可报错留原文件，也不能让用户以为存上了。
+    static func verifyAppearances(_ expectations: [AppearanceExpectation], in document: PDFDocument) throws {
+        guard !expectations.isEmpty else { return }
+        for expectation in expectations {
+            guard let page = document.page(at: expectation.pageIndex) else {
+                throw PDFAnnotationError.writeBackLostSelfDrawnContent(pageIndex: expectation.pageIndex)
+            }
+            let found = page.annotations.contains { annotation in
+                guard annotation.type?.lowercased() == "stamp" else { return false }
+                guard Self.covers(annotation.bounds, expectation.bounds) else { return false }
+                return annotation.value(forAnnotationKey: Self.appearanceKey) != nil
+            }
+            guard found else {
+                throw PDFAnnotationError.writeBackLostSelfDrawnContent(pageIndex: expectation.pageIndex)
+            }
+        }
+    }
+
+    /// PDF 往返会带 float32 误差，部分系统还会按图片比例微调注释矩形：
+    /// 不要求逐边相等，只要交叠面积盖住预期区域的 50% 就算同一处。
+    static func covers(_ actual: CGRect, _ expected: CGRect) -> Bool {
+        let expectedArea = expected.width * expected.height
+        guard expectedArea > 0 else { return actual.width >= 0 && actual.height >= 0 }
+        let overlap = actual.intersection(expected)
+        guard !overlap.isNull, !overlap.isEmpty else { return false }
+        return overlap.width * overlap.height >= expectedArea * 0.5
+    }
+
+    #if canImport(UIKit)
+    /// 自绘注释 → 位图。手绘按 4 倍采样渲染（矢量已经保不住，至少别糊）。
+    static func renderImage(for annotation: PDFAnnotation) -> UIImage? {
+        if let ink = annotation as? InkPDFAnnotation {
+            return renderInk(ink)
+        }
+        if let signature = annotation as? SignaturePDFAnnotation {
+            return signature.image
+        }
+        return nil
+    }
+
+    private static func renderInk(_ annotation: InkPDFAnnotation) -> UIImage? {
+        let bounds = annotation.bounds
+        guard bounds.width > 0, bounds.height > 0 else { return nil }
+
+        let scale: CGFloat = 4
+        let size = CGSize(width: bounds.width * scale, height: bounds.height * scale)
+        let format = UIGraphicsImageRendererFormat.default()
+        format.opaque = false
+        format.scale = 1
+        let renderer = UIGraphicsImageRenderer(size: size, format: format)
+
+        return renderer.image { context in
+            let cg = context.cgContext
+            cg.scaleBy(x: scale, y: scale)
+            // 笔迹点位是 PDF 页坐标（y 轴向上），位图是 y 轴向下：
+            // 先把 (x, y) 映射到 ((x-minX), (maxY-y))，再按页坐标直接描边。
+            cg.translateBy(x: -bounds.minX, y: bounds.maxY)
+            cg.scaleBy(x: 1, y: -1)
+            cg.setLineCap(.round)
+            cg.setLineJoin(.round)
+            cg.setStrokeColor(annotation.strokeColor.cgColor)
+            for stroke in annotation.strokes where stroke.points.count > 1 {
+                cg.setLineWidth(stroke.lineWidth)
+                cg.beginPath()
+                cg.move(to: stroke.points[0])
+                for point in stroke.points.dropFirst() {
+                    cg.addLine(to: point)
+                }
+                cg.strokePath()
+            }
+        }
+    }
+    #endif
 
     static func atomicWrite(_ data: Data, to url: URL) throws {
         let directory = url.deletingLastPathComponent()
@@ -357,6 +540,10 @@ public enum PDFAnnotationError: Error, Equatable, Sendable {
     case groupNotFound
     case writeBackVerificationFailed(expected: Int, actual: Int)
     case writeBackFailed(reason: String)
+    /// B24：手绘 / 签名的外观流没写进文件
+    case writeBackLostSelfDrawnContent(pageIndex: Int)
+    /// B25：加密文档写回会丢掉打开密码
+    case writeBackUnsupportedEncrypted
 
     public var message: String {
         switch self {
@@ -370,6 +557,10 @@ public enum PDFAnnotationError: Error, Equatable, Sendable {
             return "保存失败：批注可能不完整（预期 \(expected) 处，实际 \(actual) 处），已保留原文件"
         case .writeBackFailed(let reason):
             return "保存失败：\(reason)"
+        case .writeBackLostSelfDrawnContent(let pageIndex):
+            return "保存失败：第 \(pageIndex + 1) 页的手绘 / 签名无法写入文件，已保留原文件。请先把这一页的手绘删掉再保存"
+        case .writeBackUnsupportedEncrypted:
+            return "保存失败：这份 PDF 有打开密码，写回会去掉密码保护，所以暂不支持保存批注。已保留原文件"
         }
     }
 }
@@ -387,10 +578,14 @@ public struct InkStroke: Sendable, Equatable {
 }
 
 /// 手绘标注：路径绘制在注释层。是否被第三方阅读器识别见 §13.4 V7。
+///
+/// 坐标约定：`InkStroke.points` 存的是**PDF 页坐标**（`PDFView.convert(_:to:)` 的结果），
+/// `bounds` 也由这些点算出。`draw` 的图形上下文原点同样在页坐标原点，
+/// 所以这里直接按页坐标描边，**不能再 translate 到 `bounds` 原点**（B29：平移一次就整体偏移）。
 public final class InkPDFAnnotation: PDFAnnotation {
 
     public let strokes: [InkStroke]
-    private let strokeColor: PlatformColor
+    let strokeColor: PlatformColor
 
     public init(bounds: CGRect, strokes: [InkStroke], strokeColor: PlatformColor) {
         self.strokes = strokes
@@ -409,7 +604,6 @@ public final class InkPDFAnnotation: PDFAnnotation {
         context.saveGState()
         defer { context.restoreGState() }
 
-        context.translateBy(x: bounds.minX, y: bounds.minY)
         context.setStrokeColor(strokeColor.cgColor)
         context.setLineCap(.round)
         context.setLineJoin(.round)
@@ -427,9 +621,11 @@ public final class InkPDFAnnotation: PDFAnnotation {
 }
 
 /// 签名标注：图片缩放绘制进 bounds。
+///
+/// 同样是自绘子类：屏幕上靠这个 `draw` 显示，写回前由 `flattenSelfDrawnAnnotations` 换成图片注释。
 public final class SignaturePDFAnnotation: PDFAnnotation {
 
-    private let image: PlatformImage
+    let image: PlatformImage
 
     public init(bounds: CGRect, image: PlatformImage) {
         self.image = image
