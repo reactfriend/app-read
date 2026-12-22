@@ -31,6 +31,10 @@ jobs:
   # 完整用例：SwiftData / PDFKit / SwiftUI 需要 Apple SDK，只能跑在 macOS runner 上。
   # FileReaderUI 每个文件首行是 `#if !os(macOS)`，在 macOS 上编译成空模块，
   # 因此整包 `swift test` 现在只编译 Pure + Core 两个 target（CoreTests 22 例可跑）。
+  #
+  # 最后两步补上 iOS 侧编译：`swift test` 只证明 Core 在 macOS 上编得过，
+  # UIKit 分支（platformImage 里的 UIImage、自绘注释压平链路）要真按 iOS SDK 编一次才算数。
+  # 只 build 不起模拟器——起模拟器 + 截图 + 打 ipa 那套留在 ios-simulator.yml，按需手动跑。
   full:
     name: 完整用例（macOS）
     runs-on: macos-15
@@ -42,3 +46,19 @@ jobs:
           swift --version
       - name: swift test（Pure + Core）
         run: swift test --parallel
+      - name: 生成 Xcode 工程（XcodeGen）
+        run: |
+          brew install xcodegen
+          xcodegen generate
+      - name: 编译到 iOS 模拟器（只编译）
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -project FileReader.xcodeproj \
+            -scheme FileReader \
+            -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            2>&1 | tee build-ios.log
