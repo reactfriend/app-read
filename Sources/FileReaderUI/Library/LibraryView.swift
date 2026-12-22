@@ -414,6 +414,10 @@ struct DirectoryView: View {
                     )
                     .padding(.vertical, 4)
                 }
+                // 网格要自己画卡片：List 行的白底会把两列糊成一整块，看着不像网格。
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+                .listRowInsets(EdgeInsets(top: 0, leading: Tokens.pageInset, bottom: 0, trailing: Tokens.pageInset))
             }
 
             Section("文件") {
