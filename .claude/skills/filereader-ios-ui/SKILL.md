@@ -9,7 +9,11 @@ description: FileReader（app-read）iOS 界面的视觉与交互口径。要改
 
 ## 不可协商
 
-- 颜色只从 `Tokens.palette(for:)` 取，视图里不写 `Color(red:green:blue:)`、不写 `.white`/`.black` 字面量。
+- 颜色只有两个来源，视图里不写 `Color(red:green:blue:)`、不写 `.white`/`.black` 字面量：
+  - **App 外壳**（Tab、列表、设置、面板、空态、提示）→ `Tokens.UI.*`，取的是 UIKit 系统语义色，系统切深色时调用方不用判断 `colorScheme`；
+  - **阅读器内部**（正文、页面底色、阅读器工具条）→ `Tokens.palette(for:)` 的 5 套主题。
+  - 两者不要混用：外壳不跟随阅读主题，阅读器不取 `Tokens.UI`。
+  - 唯一例外是签名板：它要把笔画真正烤进 PDF，所以固定 `Tokens.UI.signaturePaper` / `signatureInk`（白纸黑墨），不跟外观变。
 - 每套主题都必须有 light / dark 两组值，通过 `Tokens.dynamic(light:dark:)` 交给系统外观切换；不允许"选了羊皮纸就与系统深色模式脱钩"。
 - 界面文字用 `Tokens.textStyle(.body/.headline/.footnote/...)`，禁止 `.font(.system(size:))`（阅读正文除外，见下）。
 - 可点区域边长 ≥ `Tokens.minHitTarget`（44pt）；图标按钮必须显式撑满 44×44 并加 `.contentShape(Rectangle())`。
@@ -37,6 +41,20 @@ description: FileReader（app-read）iOS 界面的视觉与交互口径。要改
 
 `label` / `secondaryLabel` / `separator` 也必须成对给值，不要只改背景。
 
+## 公共组件（先找组件，再动手写）
+
+`Sources/FileReaderUI/Design/Components/`。新页面先看这五个能不能用，**不要再复制一遍 HStack / ToolbarItem**。
+
+| 组件 | 用于 | 关键参数 |
+| --- | --- | --- |
+| `FRListRow` | 任何「图标 + 标题 + 副标题」的行（文件库、最近阅读、回收站、移动目标、批注） | `icon` / `title` / `subtitle` / `trailingText` / `progress` / `leadingInset` / `accessibilityLabel` |
+| `FRSheetScaffold` | 任何 `.sheet` 面板的外壳 | `title`，`cancelTitle` 传 nil 无取消（信息面板），`confirmTitle` 传 nil 无右上角动作（移动到），`confirmDisabled` |
+| `FREmptyState` | 空列表、读不到、隐藏态这类占位 | `title` / `systemImage` / `message` / `actionTitle`+`action`（可无） |
+| `FRStatusText` | 面板里的一句提示或报错 | `text`，`kind: .hint`（次要灰）/ `.error`（系统红） |
+| `FRLoadingView` | 整页加载态 | 可选 `title` |
+
+间距只从 `Tokens.Spacing`（`xxs 2 / xs 4 / s 8 / m 12 / l 16 / xl 24`）取，图标列宽用 `Tokens.iconColumn`（28），圆角用 `Tokens.cornerRadius`。
+
 ## 层级与导航
 
 - 底部三 Tab：文件库 / 最近阅读 / 设置，图标 `folder` / `clock` / `gearshape`；不做第四项。
@@ -51,7 +69,9 @@ description: FileReader（app-read）iOS 界面的视觉与交互口径。要改
 - 用 `.frame(height: 56)` 撑行高替代 `.frame(minHeight:)`，Dynamic Type 调大后会被切字。
 - 自绘卡片 + 阴影堆叠来"显得精致"——系统 List/Form 分组本身就是层级。
 - 把 Web 的 hover / 断点 / `padding: 12px` 语义搬到 SwiftUI。
-- 用 `Color.secondary.opacity(...)` 充当分隔线；用 `Color(.separator)` 或 `Divider()`。
+- 用 `Color.secondary.opacity(...)` 充当分隔线；用 `Tokens.UI.separator` 或 `Divider()`。
+- 在视图里重新拼 `Image.frame(width: 28)` + `VStack` + `Spacer` 的列表行，或重写 `NavigationStack` + 两个 `ToolbarItem` 的 sheet 外壳——直接换用上面五个组件。
+- 自己给行加 `.frame(minHeight: Tokens.minHitTarget)` 再补 `.contentShape`：`FRListRow` 已经带了，重复写会叠出两层命中区。
 
 ## 交付前的界面自查
 
