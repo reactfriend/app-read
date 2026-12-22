@@ -120,11 +120,25 @@ jobs:
           open(sys.argv[1], "wb").write(bytes(out))
           PY
           printf '第一行示例文本。\n用于确认列表能识别 TXT 并进入阅读页。\n' > "$DOCS/示例笔记.txt"
-          xcrun simctl terminate "$UDID" "$BUNDLE_ID" || true
-          xcrun simctl launch "$UDID" "$BUNDLE_ID"
-          sleep 6
-          xcrun simctl io "$UDID" screenshot shots/02-文件列表.png
-          ls -l "$DOCS"
+
+          # simctl 只能启动和截屏，点不了按钮。要拍别的屏，靠 App 自己的启动参数
+          # （Sources/FileReaderUI/Root/ScreenshotLaunch.swift，只在 DEBUG 生效）。
+          shoot () {
+            local name="$1"; shift
+            xcrun simctl terminate "$UDID" "$BUNDLE_ID" >/dev/null 2>&1 || true
+            xcrun simctl launch "$UDID" "$BUNDLE_ID" "$@" >/dev/null
+            sleep 8
+            xcrun simctl io "$UDID" screenshot "shots/$name"
+          }
+
+          shoot "02-文件列表.png"
+          # 打开 PDF：既验证阅读器能渲染，也让「最近阅读」有记录可拍
+          shoot "03-阅读器.png" -frOpenFile "示例文档.pdf"
+          shoot "04-最近阅读.png" -frTab recent
+          shoot "05-设置.png" -frTab settings
+          # 先用产品自己的 moveToTrash 种一条待删文件，再拍回收站
+          shoot "06-回收站.png" -frSeedTrash "待删除笔记.txt" -frRecycleBin
+          ls -l shots
 
       - name: 上传截图与编译日志
         if: always()

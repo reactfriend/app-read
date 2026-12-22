@@ -20,20 +20,29 @@ public struct RootTabView: View {
     @State private var isReady = false
     @State private var inbox = InboxStore()
 
+    /// 当前 Tab：给 CI 截图用启动参数指定，正常启动就是 0（文件库）
+    @State private var selectedTab = 0
+    /// 截图专用：启动即打开的阅读器、启动即弹出的回收站
+    @State private var screenshotFile: ScreenshotFile?
+    @State private var showTrashForScreenshot = false
+
     public init() {}
 
     public var body: some View {
         Group {
             if isReady {
-                TabView {
+                TabView(selection: $selectedTab) {
                     LibraryView()
                         .tabItem { Label("文件库", systemImage: "folder") }
+                        .tag(0)
 
                     RecentView()
                         .tabItem { Label("最近阅读", systemImage: "clock") }
+                        .tag(1)
 
                     SettingsView()
                         .tabItem { Label("设置", systemImage: "gearshape") }
+                        .tag(2)
                 }
             } else {
                 ProgressView()
@@ -43,6 +52,14 @@ public struct RootTabView: View {
         }
         .environment(inbox)
         .task { launch() }
+        // 截图专用入口（ScreenshotLaunch 内部只在 DEBUG 放行，Release 里永远为 nil）
+        .fullScreenCover(item: $screenshotFile) { file in
+            ReaderView(fileURL: file.url)
+        }
+        .sheet(isPresented: $showTrashForScreenshot) {
+            RecycleBinView()
+                .presentationDetents([.medium, .large])
+        }
         // 文档 §5 收件箱：其他 App「用 FileReader 打开」送进来的文件先进收件箱
         .onOpenURL { url in
             inbox.receive([url])
@@ -87,6 +104,24 @@ public struct RootTabView: View {
         )
 
         isReady = true
+        applyScreenshotRoute()
+    }
+
+    /// CI 截图用：按启动参数落到指定 Tab / 阅读器 / 回收站。
+    /// 不在参数里就什么都不做，正常启动的路径完全不变。
+    private func applyScreenshotRoute() {
+        ScreenshotLaunch.seedTrashIfNeeded(in: documentsURL)
+
+        if let tab = ScreenshotLaunch.tabIndex {
+            selectedTab = tab
+        }
+        if let path = ScreenshotLaunch.openRelativePath {
+            screenshotFile = ScreenshotFile(url: documentsURL.appendingPathComponent(path))
+        }
+        if ScreenshotLaunch.wantsRecycleBin {
+            selectedTab = 2
+            showTrashForScreenshot = true
+        }
     }
 
     /// 过期项是永久删除，必须级联；仅仅「移入回收站」不级联。

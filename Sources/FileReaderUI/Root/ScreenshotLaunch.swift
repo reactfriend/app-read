@@ -1,0 +1,77 @@
+#if !os(macOS)
+import Foundation
+import FileReaderCore
+
+/// 只为 CI 截图服务：用启动参数把 App 直接带到某一屏。
+///
+/// 为什么需要它：`simctl` 只能启动 App 和截屏，点不了按钮。要在没有交互的模拟器里
+/// 拍到「最近阅读 / 设置 / 回收站 / 阅读器」，只能让 App 自己按参数走进那一屏。
+///
+/// 只在 DEBUG 生效：Release 里所有入口都返回空，正常启动行为与之前完全一致。
+enum ScreenshotLaunch {
+
+    /// `-frTab library|recent|settings`
+    static var tabIndex: Int? {
+        #if DEBUG
+        switch value(for: "-frTab") {
+        case "library": return 0
+        case "recent": return 1
+        case "settings": return 2
+        default: return nil
+        }
+        #else
+        return nil
+        #endif
+    }
+
+    /// `-frOpenFile <Documents 下的相对路径>`：启动即进阅读器
+    static var openRelativePath: String? {
+        #if DEBUG
+        value(for: "-frOpenFile")
+        #else
+        nil
+        #endif
+    }
+
+    /// `-frRecycleBin`：切到设置并弹出回收站
+    static var wantsRecycleBin: Bool {
+        #if DEBUG
+        ProcessInfo.processInfo.arguments.contains("-frRecycleBin")
+        #else
+        false
+        #endif
+    }
+
+    /// `-frSeedTrash <文件名>`：造一个待删文件，再走产品自己的 `moveToTrash`。
+    /// 不手写 `.trash/manifest.json`——清单格式归 `TrashStore` 管，脚本抄一份迟早对不上。
+    static func seedTrashIfNeeded(in documents: URL) {
+        #if DEBUG
+        guard let name = value(for: "-frSeedTrash") else { return }
+        let store = TrashStore(rootURL: documents)
+        guard store.load().isEmpty else { return }
+
+        let fileURL = documents.appendingPathComponent(name)
+        if !FileManager.default.fileExists(atPath: fileURL.path) {
+            try? "截图占位：这条文件用来演示回收站的恢复与彻底删除。"
+                .write(to: fileURL, atomically: true, encoding: .utf8)
+        }
+        _ = try? store.moveToTrash(at: fileURL, isDirectory: false, relativePath: name)
+        #endif
+    }
+
+    #if DEBUG
+    private static func value(for flag: String) -> String? {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard let index = arguments.firstIndex(of: flag),
+              arguments.indices.contains(index + 1) else { return nil }
+        return arguments[index + 1]
+    }
+    #endif
+}
+
+/// `fullScreenCover(item:)` 要求 Identifiable，URL 本身不是。
+struct ScreenshotFile: Identifiable {
+    let url: URL
+    var id: String { url.path }
+}
+#endif
