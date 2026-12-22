@@ -133,7 +133,7 @@ jobs:
 
           shoot "02-文件列表.png"
           # 打开 PDF：既验证阅读器能渲染，也让「最近阅读」有记录可拍
-          shoot "03-阅读器.png" -frOpenFile "示例文档.pdf"
+          shoot "03-阅读器.png" -frOpenFile "示例文档.pdf" -frShowChrome
           shoot "04-最近阅读.png" -frTab recent
           shoot "05-设置.png" -frTab settings
           # 先用产品自己的 moveToTrash 种一条待删文件，再拍回收站

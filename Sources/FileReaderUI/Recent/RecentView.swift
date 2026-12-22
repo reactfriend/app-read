@@ -94,7 +94,7 @@ public struct RecentView: View {
             icon: iconName(for: row.displayName),
             title: row.displayName,
             subtitle: subtitle(for: row),
-            trailingText: row.lastOpenedAt.formatted(.relative(presentation: .named)),
+            trailingText: DisplayFormat.relative(row.lastOpenedAt),
             progress: row.hasProgress ? row.progress : nil,
             accessibilityLabel: "\(row.displayName)，\(subtitle(for: row))"
         )

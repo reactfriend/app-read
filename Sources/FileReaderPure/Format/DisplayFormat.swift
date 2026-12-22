@@ -30,6 +30,22 @@ public enum DisplayFormat {
         return formatter
     }
 
+    // MARK: - 相对时间
+
+    /// 「最近阅读」右侧那一段。系统自带的相对格式跟着语言走，中文界面里会冒出
+    /// `13 seconds ago`，所以自己算：一周内说多久之前，再往前直接给日期。
+    public static func relative(_ date: Date, now: Date = Date()) -> String {
+        let seconds = now.timeIntervalSince(date)
+        // 时钟回拨或未来时间：不写「-3 分钟前」，直接给日期
+        guard seconds >= 0 else { return self.date(date) }
+
+        if seconds < 60 { return "刚刚" }
+        if seconds < 3600 { return "\(Int(seconds / 60)) 分钟前" }
+        if seconds < 86_400 { return "\(Int(seconds / 3600)) 小时前" }
+        if seconds < 7 * 86_400 { return "\(Int(seconds / 86_400)) 天前" }
+        return self.date(date)
+    }
+
     // MARK: - 体积
 
     public static func byteSize(_ bytes: Int64) -> String {

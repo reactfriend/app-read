@@ -39,4 +39,22 @@ final class DisplayFormatTests: XCTestCase {
         XCTAssertEqual(DisplayFormat.date(date), "22/12/2026")
         XCTAssertEqual(DisplayFormat.dateTime(date), "22/12/2026 17:05")
     }
+
+    func testRelativeSpeaksChineseWithinAWeek() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+        XCTAssertEqual(DisplayFormat.relative(now.addingTimeInterval(-13), now: now), "刚刚")
+        XCTAssertEqual(DisplayFormat.relative(now.addingTimeInterval(-59), now: now), "刚刚")
+        XCTAssertEqual(DisplayFormat.relative(now.addingTimeInterval(-3 * 60), now: now), "3 分钟前")
+        XCTAssertEqual(DisplayFormat.relative(now.addingTimeInterval(-2 * 3600), now: now), "2 小时前")
+        XCTAssertEqual(DisplayFormat.relative(now.addingTimeInterval(-3 * 86_400), now: now), "3 天前")
+        // 超过一周换成日期，不再数天数
+        XCTAssertEqual(DisplayFormat.relative(now.addingTimeInterval(-30 * 86_400), now: now), DisplayFormat.date(now.addingTimeInterval(-30 * 86_400)))
+    }
+
+    func testRelativeFallsBackToDateWhenClockGoesBackwards() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let future = now.addingTimeInterval(600)
+        XCTAssertEqual(DisplayFormat.relative(future, now: now), DisplayFormat.date(future))
+    }
 }

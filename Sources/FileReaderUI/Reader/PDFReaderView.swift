@@ -23,7 +23,7 @@ public struct PDFReaderView: View {
     @State private var settings: ReaderSettings?
     @State private var brightness = BrightnessController()
 
-    @State private var showToolbar = false
+    @State private var showToolbar = ScreenshotLaunch.showsReaderChrome
     @State private var showPanel = false
     @State private var showExitChoice = false
     @State private var showAnnotationList = false

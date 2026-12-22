@@ -42,6 +42,16 @@ enum ScreenshotLaunch {
         #endif
     }
 
+    /// `-frShowChrome`：阅读器一进来就展开工具条。
+    /// 正常使用是点一下才出工具条（沉浸阅读），但截图没有手指，看不到就白拍。
+    static var showsReaderChrome: Bool {
+        #if DEBUG
+        ProcessInfo.processInfo.arguments.contains("-frShowChrome")
+        #else
+        false
+        #endif
+    }
+
     /// `-frSeedTrash <文件名>`：造一个待删文件，再走产品自己的 `moveToTrash`。
     /// 不手写 `.trash/manifest.json`——清单格式归 `TrashStore` 管，脚本抄一份迟早对不上。
     static func seedTrashIfNeeded(in documents: URL) {
