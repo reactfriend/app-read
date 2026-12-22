@@ -1,6 +1,7 @@
 import Foundation
 import ReadiumShared
 import ReadiumStreamer
+import FileReaderPure
 
 /// 打开一本 EPUB，拿到 Readium 的 `Publication`（文档 §9）。
 ///

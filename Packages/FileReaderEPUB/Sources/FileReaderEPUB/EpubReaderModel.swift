@@ -124,17 +124,19 @@ final class EpubReaderModel: ObservableObject {
     // MARK: - 目录
 
     /// 章节树（文档 §9 目录）。`children` 递归，最多展开两层，够用且不刷屏。
+    /// `Link` 必须写成 `ReadiumShared.Link`：这个文件同时 import SwiftUI，
+    /// 而 SwiftUI 里也有个 `Link`（跳转控件），裸写会 ambiguous。
     struct TOCEntry: Identifiable {
         let id = UUID()
         let title: String
         let depth: Int
-        let link: Link
+        let link: ReadiumShared.Link
     }
 
     var toc: [TOCEntry] {
         guard let publication else { return [] }
         var entries: [TOCEntry] = []
-        func visit(_ links: [Link], depth: Int) {
+        func visit(_ links: [ReadiumShared.Link], depth: Int) {
             guard depth <= 1 else { return }
             for link in links {
                 let name = link.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
