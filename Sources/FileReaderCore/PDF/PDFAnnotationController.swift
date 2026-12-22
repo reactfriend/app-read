@@ -41,11 +41,22 @@ public final class PDFAnnotationController {
         return total
     }
 
-    /// 只数用户意义上的标注：`.popup` 是文本旁注的弹窗容器，PDFKit 会随旁注一起挂在页上。
+    /// 只数用户意义上的标注：弹窗容器（`Popup`）是文本旁注的附属物，PDFKit 会随旁注一起挂在页上。
     /// 把它算成独立一条，用户会看到「加了 1 个旁注，批注数却是 2」。
-    /// 隐藏 / 恢复仍按 `page.annotations` 原样搬运，不丢弹窗。
+    ///
+    /// 两条判据任一命中即排除：被别的标注用 `popup` 引用的对象、类型名为 `Popup` 的标注。
+    /// 只按类型字符串判断在部分系统版本上会漏（大小写与 rawValue 不一致），所以先走引用关系。
+    /// 隐藏 / 恢复仍按 `page.annotations` 原样搬运，弹窗不丢。
     static func countUserAnnotations(in annotations: [PDFAnnotation]) -> Int {
-        annotations.filter { $0.type != PDFAnnotationSubtype.popup.rawValue }.count
+        var containerIDs = Set<ObjectIdentifier>()
+        for annotation in annotations where annotation.popup != nil {
+            containerIDs.insert(ObjectIdentifier(annotation.popup!))
+        }
+        return annotations.filter { annotation in
+            if containerIDs.contains(ObjectIdentifier(annotation)) { return false }
+            if let type = annotation.type, type.lowercased() == "popup" { return false }
+            return true
+        }.count
     }
 
     // MARK: - 高亮 / 下划线 / 删除线
