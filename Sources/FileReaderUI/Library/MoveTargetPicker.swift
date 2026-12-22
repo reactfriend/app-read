@@ -45,7 +45,7 @@ struct MoveTargetPicker: View {
     }
 
     var body: some View {
-        NavigationStack {
+        FRSheetScaffold(title: "移动到") {
             List(nodes) { node in
                 Button {
                     onSelect(node.url)
@@ -56,16 +56,9 @@ struct MoveTargetPicker: View {
                 .buttonStyle(.plain)
             }
             .listStyle(.insetGrouped)
-            .navigationTitle("移动到")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
-                }
-            }
             .overlay {
                 if nodes.isEmpty {
-                    ProgressView()
+                    FRLoadingView()
                 }
             }
             .task {
@@ -75,28 +68,17 @@ struct MoveTargetPicker: View {
     }
 
     private func row(_ node: FolderNode) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: node.depth == 0 ? "tray.full" : "folder")
-                .foregroundStyle(.tint)
-                .frame(width: 24, alignment: .center)
+        FRListRow(
+            icon: node.depth == 0 ? "tray.full" : "folder",
+            title: node.depth == 0 ? "文件库（根目录）" : node.name,
+            trailingText: isCurrent(node) ? "当前位置" : nil,
+            leadingInset: CGFloat(node.depth) * Tokens.Spacing.m,
+            accessibilityLabel: node.depth == 0 ? "文件库根目录" : node.name
+        )
+    }
 
-            Text(node.depth == 0 ? "文件库（根目录）" : node.name)
-                .font(Tokens.textStyle(.body))
-                .lineLimit(1)
-
-            Spacer(minLength: 0)
-
-            if PathRelation.normalizedPath(node.url) == PathRelation.normalizedPath(currentDirectory) {
-                Text("当前位置")
-                    .font(Tokens.textStyle(.footnote))
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .padding(.leading, CGFloat(node.depth) * 12)
-        .frame(minHeight: Tokens.minHitTarget)
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(node.depth == 0 ? "文件库根目录" : node.name)
+    private func isCurrent(_ node: FolderNode) -> Bool {
+        PathRelation.normalizedPath(node.url) == PathRelation.normalizedPath(currentDirectory)
     }
 }
 #endif

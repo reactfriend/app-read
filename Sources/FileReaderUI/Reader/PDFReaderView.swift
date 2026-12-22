@@ -68,16 +68,17 @@ public struct PDFReaderView: View {
             if let document, let controller, let settings {
                 content(document: document, controller: controller, settings: settings)
             } else {
-                ContentUnavailableView(
-                    lockedDocument == nil ? "无法打开" : "需要密码",
+                FREmptyState(
+                    title: lockedDocument == nil ? "无法打开" : "需要密码",
                     systemImage: lockedDocument == nil ? "doc.questionmark" : "lock.doc",
-                    description: Text(lockedDocument == nil
+                    message: lockedDocument == nil
                         ? "这个 PDF 可能已损坏"
-                        : "这个 PDF 受密码保护，输入密码后可继续阅读")
+                        : "这个 PDF 受密码保护，输入密码后可继续阅读"
                 )
             }
         }
-        .background(Color.black.ignoresSafeArea())
+        // 画布底色跟阅读主题走（主题内部本身带深浅两套分量），不再写死黑
+        .background(Tokens.palette(for: settings?.theme ?? .light).background.ignoresSafeArea())
         .task { prepare() }
         .onDisappear { brightness.restore() }
         .sheet(isPresented: $showPasswordPrompt) {
@@ -547,26 +548,6 @@ struct EditTally: Equatable {
         added = 0
         updated = 0
         deleted = 0
-    }
-}
-
-#else
-
-/// macOS 构建占位：PDF 阅读依赖 PDFKit 的 UIKit 视图，只在 iOS 上可用。
-public struct PDFReaderView: View {
-
-    public let fileURL: URL
-
-    public init(fileURL: URL) {
-        self.fileURL = fileURL
-    }
-
-    public var body: some View {
-        ContentUnavailableView(
-            "需要在 iOS 运行",
-            systemImage: "iphone",
-            description: Text("阅读器视图仅支持 iOS 17 及以上")
-        )
     }
 }
 

@@ -15,7 +15,12 @@ struct BatchRenameSheet: View {
     @State private var errorMessage: String?
 
     var body: some View {
-        NavigationStack {
+        FRSheetScaffold(
+            title: "批量重命名",
+            confirmTitle: "重命名",
+            confirmDisabled: preview.isEmpty,
+            onConfirm: confirm
+        ) {
             Form {
                 Section {
                     TextField("前缀，如「旅行」", text: $prefix)
@@ -31,28 +36,15 @@ struct BatchRenameSheet: View {
                     ForEach(Array(preview.enumerated()), id: \.offset) { _, name in
                         Text(name)
                             .font(Tokens.textStyle(.footnote))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Tokens.UI.secondaryLabel)
                             .lineLimit(1)
                     }
                 }
 
                 if let errorMessage {
                     Section {
-                        Text(errorMessage)
-                            .font(Tokens.textStyle(.footnote))
-                            .foregroundStyle(.red)
+                        FRStatusText(text: errorMessage, kind: .error)
                     }
-                }
-            }
-            .navigationTitle("批量重命名")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("重命名") { confirm() }
-                        .disabled(preview.isEmpty)
                 }
             }
         }

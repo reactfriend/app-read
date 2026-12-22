@@ -90,9 +90,7 @@ struct DirectoryView: View {
                     content
                 }
             } else {
-                ProgressView()
-                    .controlSize(.large)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                FRLoadingView()
             }
         }
         .safeAreaInset(edge: .bottom) {
@@ -372,21 +370,19 @@ struct DirectoryView: View {
                 if store.files.isEmpty {
                     if let message = store.errorMessage {
                         // 文件夹被外部删掉时，别用「还没有文件」假装是空目录
-                        ContentUnavailableView {
-                            Label("无法读取", systemImage: "exclamationmark.triangle")
-                        } description: {
-                            Text(message)
-                        } actions: {
-                            Button("重试") { store.reload() }
-                        }
-                        .padding(.vertical, 24)
-                    } else {
-                        ContentUnavailableView(
-                            "还没有文件",
-                            systemImage: "doc",
-                            description: Text("点右上角「＋」导入 PDF、Office 文档或电子书")
+                        FREmptyState(
+                            title: "无法读取",
+                            systemImage: "exclamationmark.triangle",
+                            message: message,
+                            actionTitle: "重试",
+                            action: { store.reload() }
                         )
-                        .padding(.vertical, 24)
+                    } else {
+                        FREmptyState(
+                            title: "还没有文件",
+                            systemImage: "doc",
+                            message: "点右上角「＋」导入 PDF、Office 文档或电子书"
+                        )
                     }
                 } else {
                     ForEach(store.files) { file in
@@ -438,12 +434,11 @@ struct DirectoryView: View {
     private var searchResults: some View {
         List {
             if searchHits.isEmpty {
-                ContentUnavailableView {
-                    Label("没有找到", systemImage: "magnifyingglass")
-                } description: {
-                    Text("换个关键词试试。Office 文档、压缩包、电子书只按文件名搜")
-                }
-                .padding(.vertical, 24)
+                FREmptyState(
+                    title: "没有找到",
+                    systemImage: "magnifyingglass",
+                    message: "换个关键词试试。Office 文档、压缩包、电子书只按文件名搜"
+                )
             } else {
                 Section {
                     ForEach(searchHits) { hit in
@@ -1158,13 +1153,13 @@ private struct SearchHitRow: View {
             // 同名文件很多时靠路径区分，所以位置一行始终显示
             Text(hit.relativePath)
                 .font(Tokens.textStyle(.caption))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Tokens.UI.secondaryLabel)
                 .lineLimit(1)
 
             if let snippet = hit.snippet {
                 Text(snippet)
                     .font(Tokens.textStyle(.caption))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Tokens.UI.secondaryLabel)
                     .lineLimit(2)
             }
         }
@@ -1181,12 +1176,12 @@ private struct FolderGrid: View {
     let menu: (LibraryStore.Item) -> AnyView
 
     private let columns = [
-        GridItem(.flexible(), spacing: 12),
-        GridItem(.flexible(), spacing: 12)
+        GridItem(.flexible(), spacing: Tokens.Spacing.m),
+        GridItem(.flexible(), spacing: Tokens.Spacing.m)
     ]
 
     var body: some View {
-        LazyVGrid(columns: columns, alignment: .leading, spacing: 12) {
+        LazyVGrid(columns: columns, alignment: .leading, spacing: Tokens.Spacing.m) {
             ForEach(folders) { folder in
                 NavigationLink {
                     DirectoryView(directoryURL: folder.url)
@@ -1207,23 +1202,23 @@ private struct FolderGridCell: View {
     let item: LibraryStore.Item
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: Tokens.Spacing.m) {
             Image(systemName: "folder.fill")
                 .font(.title2)
-                .foregroundStyle(.tint)
+                .foregroundStyle(Tokens.UI.tint)
 
             Text(item.name)
                 .font(Tokens.textStyle(.subheadline, weight: .medium))
-                .foregroundStyle(.primary)
+                .foregroundStyle(Tokens.UI.label)
                 .lineLimit(2)
                 .multilineTextAlignment(.leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(12)
+        .padding(Tokens.Spacing.m)
         .frame(maxWidth: .infinity, minHeight: 92, alignment: .topLeading)
         .background(
             RoundedRectangle(cornerRadius: Tokens.cornerRadius, style: .continuous)
-                .fill(Color(.secondarySystemGroupedBackground))
+                .fill(Tokens.UI.surface)
         )
         .contentShape(RoundedRectangle(cornerRadius: Tokens.cornerRadius, style: .continuous))
     }

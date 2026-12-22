@@ -12,7 +12,6 @@ public struct QuickLookReaderView: View {
 
     public let fileURL: URL
 
-    @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
 
     public init(fileURL: URL) {
@@ -20,22 +19,15 @@ public struct QuickLookReaderView: View {
     }
 
     public var body: some View {
-        NavigationStack {
+        FRSheetScaffold(title: fileURL.lastPathComponent, cancelTitle: "关闭") {
             QuickLookPreview(url: fileURL)
                 .ignoresSafeArea(edges: .bottom)
-                .navigationTitle(fileURL.lastPathComponent)
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("关闭") { dismiss() }
-                    }
+                // 只有「打开系统就能预览」的格式才记最近阅读，打不开的不留记录
+                .task {
+                    let item = fileURL as NSURL
+                    guard QLPreviewController.canPreview(item) else { return }
+                    ReaderSessionStore(context: modelContext).markOpened(fileURL: fileURL)
                 }
-        }
-        // 只有「打开系统就能预览」的格式才记最近阅读，打不开的不留记录
-        .task {
-            let item = fileURL as NSURL
-            guard QLPreviewController.canPreview(item) else { return }
-            ReaderSessionStore(context: modelContext).markOpened(fileURL: fileURL)
         }
     }
 }
@@ -71,26 +63,6 @@ private struct QuickLookPreview: UIViewControllerRepresentable {
         func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> QLPreviewItem {
             url as NSURL
         }
-    }
-}
-
-#else
-
-/// macOS 占位：QuickLook 在 macOS 走 `QLPreviewPanel`，本工程只发 iOS，不实现。
-public struct QuickLookReaderView: View {
-
-    public let fileURL: URL
-
-    public init(fileURL: URL) {
-        self.fileURL = fileURL
-    }
-
-    public var body: some View {
-        ContentUnavailableView(
-            "需要在 iOS 运行",
-            systemImage: "iphone",
-            description: Text("QuickLook 预览只在 iOS 上可用")
-        )
     }
 }
 

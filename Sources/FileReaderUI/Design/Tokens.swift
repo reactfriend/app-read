@@ -26,6 +26,19 @@ public enum Tokens {
     /// 阅读器工具条高度（含上下内边距，不是裸高度）。
     public static let toolbarHeight: CGFloat = 52
 
+    /// 图标列宽：文件库、最近阅读、回收站、移动目标四处原本各写一遍 28。
+    public static let iconColumn: CGFloat = 28
+
+    /// 间距刻度。视图里不再散落 2 / 8 / 12 / 16 这些裸值，改口径只改这里。
+    public enum Spacing {
+        public static let xxs: CGFloat = 2
+        public static let xs: CGFloat = 4
+        public static let s: CGFloat = 8
+        public static let m: CGFloat = 12
+        public static let l: CGFloat = 16
+        public static let xl: CGFloat = 24
+    }
+
     // MARK: - 主题色
 
     public struct Palette {
@@ -86,6 +99,41 @@ public enum Tokens {
                     : dynamic(light: (0.902, 0.902, 0.902), dark: (0.902, 0.902, 0.902))
             )
         }
+    }
+
+    // MARK: - 界面色（跟系统外观走）
+
+    /// 外壳的语义色：列表、设置、面板、空态、提示统一从这里取。
+    ///
+    /// 与 `palette(for:)` 的分工：
+    /// - `palette(for:)` 是**阅读主题**（5 套，含背景与正文墨色），只作用于阅读器内部；
+    /// - `UI` 是 **App 外壳**，只跟系统的深浅色走。
+    ///
+    /// 这样系统切深色时不需要任何调用方判断 `colorScheme`，也不需要为黑白两套再写一份 RGB。
+    public enum UI {
+        #if canImport(UIKit)
+        /// 分组列表底。
+        public static var background: Color { Color(uiColor: .systemGroupedBackground) }
+        /// 卡片 / 分组行底。
+        public static var surface: Color { Color(uiColor: .secondarySystemGroupedBackground) }
+        public static var label: Color { Color(uiColor: .label) }
+        public static var secondaryLabel: Color { Color(uiColor: .secondaryLabel) }
+        public static var tertiaryLabel: Color { Color(uiColor: .tertiaryLabel) }
+        public static var separator: Color { Color(uiColor: .separator) }
+        public static var danger: Color { Color(uiColor: .systemRed) }
+        public static var warning: Color { Color(uiColor: .systemOrange) }
+        public static var success: Color { Color(uiColor: .systemGreen) }
+        #endif
+
+        /// 强调色跟系统设置里的着色一起变，不写死蓝。
+        public static var tint: Color { .accentColor }
+
+        /// 签名纸面与墨色。只给「要真正落成图片、写进 PDF」的场景用。
+        /// 这两色刻意不跟系统外观变：否则深色模式下屏幕上写的是白字，
+        /// 存进 PDF 的却是黑笔画，所见与所得对不上。
+        /// 注意与 `Palette.ink`（阅读正文墨色）区分，二者语义不同。
+        public static var signaturePaper: Color { .white }
+        public static var signatureInk: Color { .black }
     }
 
     // MARK: - 字号

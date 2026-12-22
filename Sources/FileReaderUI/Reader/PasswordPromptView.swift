@@ -18,7 +18,16 @@ struct PasswordPromptView: View {
     @FocusState private var isFocused: Bool
 
     var body: some View {
-        NavigationStack {
+        FRSheetScaffold(
+            title: "需要密码",
+            confirmTitle: "解锁",
+            confirmDisabled: password.isEmpty,
+            onCancel: {
+                onCancel()
+                dismiss()
+            },
+            onConfirm: attempt
+        ) {
             Form {
                 Section {
                     SecureField("打开密码", text: $password)
@@ -30,22 +39,11 @@ struct PasswordPromptView: View {
                     Text(fileName)
                         .lineLimit(2)
                 } footer: {
-                    Text(error ?? "这个 PDF 受密码保护，输入打开密码后继续阅读。")
-                        .foregroundStyle(error == nil ? Color.secondary : Color.red)
-                }
-            }
-            .navigationTitle("需要密码")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") {
-                        onCancel()
-                        dismiss()
+                    if let error {
+                        FRStatusText(text: error, kind: .error)
+                    } else {
+                        FRStatusText(text: "这个 PDF 受密码保护，输入打开密码后继续阅读。")
                     }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("解锁", action: attempt)
-                        .disabled(password.isEmpty)
                 }
             }
             .onAppear { isFocused = true }

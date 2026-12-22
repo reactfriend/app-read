@@ -27,7 +27,12 @@ struct RenameSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
+        FRSheetScaffold(
+            title: "重命名",
+            confirmTitle: "确定",
+            confirmDisabled: trimmed == originalName,
+            onConfirm: commit
+        ) {
             Form {
                 Section {
                     TextField("名称", text: $text)
@@ -38,24 +43,13 @@ struct RenameSheet: View {
                         .textInputAutocapitalization(.never)
                 } footer: {
                     if let errorText {
-                        Text(errorText)
-                            .foregroundStyle(.red)
+                        FRStatusText(text: errorText, kind: .error)
                     } else {
                         Text("最多 80 个字符，不能包含 / \\ : * ? \" < > |")
                     }
                 }
             }
-            .navigationTitle("重命名")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("确定") { commit() }
-                        .disabled(trimmed == originalName)
-                }
-            }
+            .onAppear { isFocused = true }
             .confirmationDialog(
                 extensionChangeTitle,
                 isPresented: $confirmExtension,
@@ -66,7 +60,6 @@ struct RenameSheet: View {
             } message: {
                 Text("系统按扩展名决定用什么方式打开，改错后缀可能导致文件无法打开")
             }
-            .onAppear { isFocused = true }
         }
     }
 

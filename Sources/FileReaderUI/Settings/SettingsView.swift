@@ -173,10 +173,10 @@ struct RecycleBinView: View {
         NavigationStack {
             Group {
                 if entries.isEmpty {
-                    ContentUnavailableView(
-                        "回收站是空的",
+                    FREmptyState(
+                        title: "回收站是空的",
                         systemImage: "trash",
-                        description: Text("删除的文件会在这里保留 30 天，到期自动清理")
+                        message: "删除的文件会在这里保留 30 天，到期自动清理"
                     )
                 } else {
                     List {
@@ -242,26 +242,11 @@ struct RecycleBinView: View {
     }
 
     private func row(_ entry: TrashEntry) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: entry.isDirectory ? "folder" : "doc")
-                .font(Tokens.textStyle(.body))
-                .foregroundStyle(.tint)
-                .frame(width: 28, alignment: .center)
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(entry.name)
-                    .font(Tokens.textStyle(.body))
-                    .lineLimit(1)
-                Text(subtitle(for: entry))
-                    .font(Tokens.textStyle(.footnote))
-                    .foregroundStyle(.secondary)
-            }
-
-            Spacer(minLength: 0)
-        }
-        .frame(minHeight: Tokens.minHitTarget)
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .combine)
+        FRListRow(
+            icon: entry.isDirectory ? "folder" : "doc",
+            title: entry.name,
+            subtitle: subtitle(for: entry)
+        )
     }
 
     private func subtitle(for entry: TrashEntry) -> String {

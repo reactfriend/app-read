@@ -52,22 +52,13 @@ private struct EpubEngineMissingView: View {
 
     let fileName: String
 
-    @Environment(\.dismiss) private var dismiss
-
     var body: some View {
-        NavigationStack {
-            ContentUnavailableView {
-                Label("EPUB 引擎未加载", systemImage: "books.vertical")
-            } description: {
-                Text("「\(fileName)」需要 Readium 渲染，当前构建没有链接 EPUB 组件。真机与 iOS 模拟器构建会正常打开。")
-            }
-            .navigationTitle(fileName)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("返回") { dismiss() }
-                }
-            }
+        FRSheetScaffold(title: fileName, cancelTitle: "返回") {
+            FREmptyState(
+                title: "EPUB 引擎未加载",
+                systemImage: "books.vertical",
+                message: "「\(fileName)」需要 Readium 渲染，当前构建没有链接 EPUB 组件。真机与 iOS 模拟器构建会正常打开。"
+            )
         }
     }
 }
@@ -77,22 +68,13 @@ private struct UnsupportedFormatView: View {
 
     let fileName: String
 
-    @Environment(\.dismiss) private var dismiss
-
     var body: some View {
-        NavigationStack {
-            ContentUnavailableView {
-                Label("暂不支持阅读该格式", systemImage: "book.closed")
-            } description: {
-                Text("「\(fileName)」是电子书格式，渲染引擎还在接入中。PDF 与 Office 文档现在可以打开。")
-            }
-            .navigationTitle(fileName)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("返回") { dismiss() }
-                }
-            }
+        FRSheetScaffold(title: fileName, cancelTitle: "返回") {
+            FREmptyState(
+                title: "暂不支持阅读该格式",
+                systemImage: "book.closed",
+                message: "「\(fileName)」是电子书格式，渲染引擎还在接入中。PDF 与 Office 文档现在可以打开。"
+            )
         }
     }
 }

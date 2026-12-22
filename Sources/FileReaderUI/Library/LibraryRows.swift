@@ -7,20 +7,11 @@ struct FolderRow: View {
     let item: LibraryStore.Item
 
     var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "folder.fill")
-                .font(Tokens.textStyle(.body))
-                .foregroundStyle(.tint)
-                .frame(width: 28, alignment: .center)
-            Text(item.name)
-                .font(Tokens.textStyle(.body))
-                .lineLimit(1)
-            Spacer(minLength: 0)
-        }
-        .frame(minHeight: Tokens.minHitTarget)
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("文件夹 \(item.name)")
+        FRListRow(
+            icon: "folder.fill",
+            title: item.name,
+            accessibilityLabel: "文件夹 \(item.name)"
+        )
     }
 }
 
@@ -29,27 +20,12 @@ struct FileRow: View {
     let item: LibraryStore.Item
 
     var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: iconName)
-                .font(Tokens.textStyle(.body))
-                .foregroundStyle(.tint)
-                .frame(width: 28, alignment: .center)
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(item.name)
-                    .font(Tokens.textStyle(.body))
-                    .lineLimit(1)
-                Text(subtitle)
-                    .font(Tokens.textStyle(.footnote))
-                    .foregroundStyle(.secondary)
-            }
-
-            Spacer(minLength: 0)
-        }
-        .frame(minHeight: Tokens.minHitTarget)
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(item.name)，\(subtitle)")
+        FRListRow(
+            icon: iconName,
+            title: item.name,
+            subtitle: subtitle,
+            accessibilityLabel: "\(item.name)，\(subtitle)"
+        )
     }
 
     private var subtitle: String {

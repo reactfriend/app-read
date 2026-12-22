@@ -13,7 +13,12 @@ struct ItemInfoSheet: View {
     @State private var info: FileItemInfo?
 
     var body: some View {
-        NavigationStack {
+        FRSheetScaffold(
+            title: "信息",
+            cancelTitle: nil,
+            confirmTitle: "完成",
+            onConfirm: { dismiss() }
+        ) {
             List {
                 if let info {
                     Section {
@@ -30,7 +35,7 @@ struct ItemInfoSheet: View {
                     Section("位置") {
                         Text(info.locationDescription)
                             .font(Tokens.textStyle(.footnote))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Tokens.UI.secondaryLabel)
                             .textSelection(.enabled)
                     }
 
@@ -50,13 +55,6 @@ struct ItemInfoSheet: View {
                 }
             }
             .listStyle(.insetGrouped)
-            .navigationTitle("信息")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { dismiss() }
-                }
-            }
             .task {
                 info = FileItemInfoLoader.load(url: url, rootURL: libraryRoot)
             }

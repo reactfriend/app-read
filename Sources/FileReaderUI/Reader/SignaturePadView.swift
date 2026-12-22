@@ -17,11 +17,11 @@ struct SignaturePadView: View {
 
     var body: some View {
         NavigationStack {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: Tokens.Spacing.l) {
                 canvas
                 Text("签名会以图片注释插入当前页右下角，随批注一起保存到 PDF。")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .font(Tokens.textStyle(.footnote))
+                    .foregroundStyle(Tokens.UI.secondaryLabel)
                 Spacer(minLength: 0)
             }
             .padding()
@@ -58,17 +58,22 @@ struct SignaturePadView: View {
                     for value in stroke.dropFirst() { path.addLine(to: point(value, in: size)) }
                     context.stroke(
                         path,
-                        with: .color(.primary),
+                        with: .color(Tokens.UI.signatureInk),
                         style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round)
                     )
                 }
             }
-            .background(Color(uiColor: .secondarySystemBackground))
-            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            // 纸面固定白色、笔画固定黑色：屏幕上看到的和写进 PDF 的保持一致
+            .background(Tokens.UI.signaturePaper)
+            .clipShape(RoundedRectangle(cornerRadius: Tokens.cornerRadius, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: Tokens.cornerRadius, style: .continuous)
+                    .strokeBorder(Tokens.UI.separator)
+            }
             .overlay {
                 if isEmpty {
                     Text("在框内手写签名")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Tokens.UI.secondaryLabel)
                 }
             }
             .contentShape(Rectangle())
@@ -103,7 +108,7 @@ struct SignaturePadView: View {
         CGPoint(x: value.x * size.width, y: value.y * size.height)
     }
 
-    /// 白底透明输出：黑色笔画 + 透明背景，压在 PDF 上不会盖住正文。
+    /// 透明底 + 黑色笔画：压在 PDF 上不会盖住正文。
     private func render() -> UIImage? {
         let size = CGSize(width: 600, height: 220)
         let all = strokes + (current.isEmpty ? [] : [current])

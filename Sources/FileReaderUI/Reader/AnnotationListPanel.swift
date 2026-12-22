@@ -74,21 +74,21 @@ struct AnnotationListPanel: View {
         NavigationStack {
             Group {
                 if !controller.isAnnotationDisplayEnabled {
-                    ContentUnavailableView {
-                        Label("批注已隐藏", systemImage: "eye.slash")
-                    } description: {
-                        Text("显示批注后才能查看和管理")
-                    } actions: {
-                        Button("显示批注") {
+                    FREmptyState(
+                        title: "批注已隐藏",
+                        systemImage: "eye.slash",
+                        message: "显示批注后才能查看和管理",
+                        actionTitle: "显示批注",
+                        action: {
                             controller.setAnnotationsHidden(false)
                             revision += 1
                         }
-                    }
+                    )
                 } else if rows.isEmpty {
-                    ContentUnavailableView(
-                        "还没有批注",
+                    FREmptyState(
+                        title: "还没有批注",
                         systemImage: "highlighter",
-                        description: Text("在正文里划选文字，即可添加高亮、下划线、删除线或评论")
+                        message: "在正文里划选文字，即可添加高亮、下划线、删除线或评论"
                     )
                 } else {
                     List {
@@ -96,23 +96,12 @@ struct AnnotationListPanel: View {
                             Button {
                                 onJump(row.pageIndex, row.annotation.bounds)
                             } label: {
-                                HStack(spacing: 12) {
-                                    Image(systemName: row.systemImage)
-                                        .font(Tokens.textStyle(.body))
-                                        .foregroundStyle(.tint)
-                                        .frame(width: 28, alignment: .center)
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(row.title)
-                                            .font(Tokens.textStyle(.body))
-                                        Text(row.detail)
-                                            .font(Tokens.textStyle(.footnote))
-                                            .foregroundStyle(.secondary)
-                                            .lineLimit(2)
-                                    }
-                                    Spacer(minLength: 0)
-                                }
-                                .frame(minHeight: Tokens.minHitTarget)
-                                .contentShape(Rectangle())
+                                FRListRow(
+                                    icon: row.systemImage,
+                                    title: row.title,
+                                    subtitle: row.detail,
+                                    subtitleLineLimit: 2
+                                )
                             }
                             .buttonStyle(.plain)
                             .swipeActions {

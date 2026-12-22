@@ -38,12 +38,11 @@ public struct RecentView: View {
         NavigationStack {
             List {
                 if rows.isEmpty {
-                    ContentUnavailableView(
-                        "暂无阅读记录",
+                    FREmptyState(
+                        title: "暂无阅读记录",
                         systemImage: "clock",
-                        description: Text("打开文件库里的文档后，这里会按最近阅读时间排列")
+                        message: "打开文件库里的文档后，这里会按最近阅读时间排列"
                     )
-                    .padding(.vertical, 24)
                 } else {
                     ForEach(rows) { row in
                         Button {
@@ -91,39 +90,14 @@ public struct RecentView: View {
 
     @ViewBuilder
     private func recentRow(_ row: Row) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: iconName(for: row.displayName))
-                .font(Tokens.textStyle(.body))
-                .foregroundStyle(.tint)
-                .frame(width: 28, alignment: .center)
-
-            VStack(alignment: .leading, spacing: 3) {
-                Text(row.displayName)
-                    .font(Tokens.textStyle(.body))
-                    .lineLimit(1)
-
-                Text(subtitle(for: row))
-                    .font(Tokens.textStyle(.footnote))
-                    .foregroundStyle(.secondary)
-
-                if row.hasProgress {
-                    ProgressView(value: row.progress)
-                        .tint(.accentColor)
-                        .frame(height: 2)
-                        .padding(.top, 2)
-                }
-            }
-
-            Spacer(minLength: 0)
-
-            Text(row.lastOpenedAt, format: .relative(presentation: .named))
-                .font(Tokens.textStyle(.caption))
-                .foregroundStyle(.tertiary)
-                .lineLimit(1)
-        }
-        .frame(minHeight: Tokens.minHitTarget)
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .combine)
+        FRListRow(
+            icon: iconName(for: row.displayName),
+            title: row.displayName,
+            subtitle: subtitle(for: row),
+            trailingText: row.lastOpenedAt.formatted(.relative(presentation: .named)),
+            progress: row.hasProgress ? row.progress : nil,
+            accessibilityLabel: "\(row.displayName)，\(subtitle(for: row))"
+        )
     }
 
     private func subtitle(for row: Row) -> String {
