@@ -80,6 +80,21 @@ targets:
         # PrivacyInfo.xcprivacy 必须进 Copy Bundle Resources，否则上架报 ITMS-91053
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
 
+  # UI 测试：XCUITest 是模拟器里唯一能「真点按钮」的官方手段（simctl 只能截图/录屏）。
+  # CI 跑它时同步录屏，本地 Mac 上也可以 Xcode 里直接点 ▶ 跑。
+  FileReaderUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: UITests
+    dependencies:
+      - target: FileReader
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: local.filereader.app.uitests
+        TEST_TARGET_NAME: FileReader
+        GENERATE_INFOPLIST_FILE: YES
+
 # 显式生成共享 scheme：XcodeGen 默认不产出 scheme 时，xcodebuild -scheme FileReader 会找不到，
 # CI 里的 ios-simulator.yml 依赖这个 scheme 名。
 schemes:
@@ -87,10 +102,13 @@ schemes:
     build:
       targets:
         FileReader: all
+        FileReaderUITests: [test]
     run:
       config: Debug
     test:
       config: Debug
+      targets:
+        - FileReaderUITests
     profile:
       config: Release
     analyze:

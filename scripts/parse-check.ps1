@@ -46,7 +46,7 @@ $env:SDKROOT = $sdk
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $targets = if ($args.Count -gt 0) { $args } else {
-    @('Sources', 'Tests\FileReaderPureTests', 'Tests\FileReaderCoreTests', 'Packages\FileReaderEPUB\Sources')
+    @('Sources', 'Tests\FileReaderPureTests', 'Tests\FileReaderCoreTests', 'Packages\FileReaderEPUB\Sources', 'UITests')
 }
 
 $failed = 0
@@ -58,7 +58,10 @@ foreach ($target in $targets) {
     if (-not $files) { continue }
 
     Write-Host "解析 $target（$($files.Count) 个文件）…" -ForegroundColor Cyan
-    & (Join-Path $toolBin 'swiftc.exe') -parse @files
+    # 注意：这里不能写 @files。那是 PowerShell 的 splatting 运算符，
+    # $files 只有一个元素（UITests 就一个文件）时会退化成把字符串按字符拆开，
+    # swiftc 会报一堆 "unexpected input file: s/w/i/f/t"。
+    & (Join-Path $toolBin 'swiftc.exe') -parse $files
     if ($LASTEXITCODE -ne 0) {
         Write-Host "失败：$target" -ForegroundColor Red
         $failed++
