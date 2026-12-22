@@ -1,0 +1,42 @@
+import XCTest
+@testable import FileReaderPure
+
+/// 这两个格式会被列表、信息面板、回收站、最近阅读同时用，边界写死在测试里，
+/// 以后改口径就能立刻看出谁变了。
+final class DisplayFormatTests: XCTestCase {
+
+    func testByteSizeStaysInKilobytesBelowOneMegabyte() {
+        XCTAssertEqual(DisplayFormat.byteSize(0), "0.0 KB")
+        XCTAssertEqual(DisplayFormat.byteSize(559), "0.5 KB")
+        XCTAssertEqual(DisplayFormat.byteSize(1024), "1.0 KB")
+        XCTAssertEqual(DisplayFormat.byteSize(1024 * 9), "9.0 KB")
+        // 两位数起取整，不出现 559.0
+        XCTAssertEqual(DisplayFormat.byteSize(1024 * 559), "559 KB")
+    }
+
+    func testByteSizePromotesToMegabyteAndGigabyte() {
+        XCTAssertEqual(DisplayFormat.byteSize(1024 * 1024), "1.0 MB")
+        XCTAssertEqual(DisplayFormat.byteSize(Int64(1.2 * 1024 * 1024)), "1.2 MB")
+        XCTAssertEqual(DisplayFormat.byteSize(1024 * 1024 * 12), "12 MB")
+        XCTAssertEqual(DisplayFormat.byteSize(1024 * 1024 * 1024), "1.0 G")
+        XCTAssertEqual(DisplayFormat.byteSize(Int64(3.5 * 1024 * 1024 * 1024)), "3.5 G")
+    }
+
+    func testByteSizeTreatsNegativeAsZero() {
+        XCTAssertEqual(DisplayFormat.byteSize(-1), "0.0 KB")
+    }
+
+    func testDateUsesDayMonthYear() {
+        var components = DateComponents()
+        components.year = 2026
+        components.month = 12
+        components.day = 22
+        components.hour = 17
+        components.minute = 5
+        let calendar = Calendar(identifier: .gregorian)
+        guard let date = calendar.date(from: components) else { return XCTFail("构造日期失败") }
+
+        XCTAssertEqual(DisplayFormat.date(date), "22/12/2026")
+        XCTAssertEqual(DisplayFormat.dateTime(date), "22/12/2026 17:05")
+    }
+}

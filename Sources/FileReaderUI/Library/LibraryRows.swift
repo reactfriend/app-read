@@ -29,8 +29,8 @@ struct FileRow: View {
     }
 
     private var subtitle: String {
-        let size = ByteCountFormatter.string(fromByteCount: item.byteSize, countStyle: .file)
-        let date = item.modifiedAt.formatted(.dateTime.year().month().day())
+        let size = DisplayFormat.byteSize(item.byteSize)
+        let date = DisplayFormat.date(item.modifiedAt)
         return "\(date) · \(size)"
     }
 

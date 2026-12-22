@@ -14,7 +14,7 @@ public struct FileItemInfo: Equatable, Sendable {
 
     public var sizeDescription: String? {
         guard !isDirectory else { return nil }
-        return ByteCountFormatter.string(fromByteCount: byteSize, countStyle: .file)
+        return DisplayFormat.byteSize(byteSize)
     }
 
     public var locationDescription: String {

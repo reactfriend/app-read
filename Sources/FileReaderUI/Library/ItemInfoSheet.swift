@@ -41,10 +41,10 @@ struct ItemInfoSheet: View {
 
                     Section("时间") {
                         if let created = info.createdAt {
-                            LabeledContent("创建", value: created.formatted(date: .abbreviated, time: .shortened))
+                            LabeledContent("创建", value: DisplayFormat.dateTime(created))
                         }
                         if let modified = info.modifiedAt {
-                            LabeledContent("修改", value: modified.formatted(date: .abbreviated, time: .shortened))
+                            LabeledContent("修改", value: DisplayFormat.dateTime(modified))
                         }
                     }
                 } else {

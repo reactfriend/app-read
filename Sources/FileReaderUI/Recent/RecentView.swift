@@ -107,7 +107,7 @@ public struct RecentView: View {
                 ? row.progressDescription
                 : "\(row.pageDescription) · \(row.progressDescription)"
         }
-        return "上次打开 \(row.lastOpenedAt.formatted(date: .abbreviated, time: .shortened))"
+        return "上次打开 \(DisplayFormat.dateTime(row.lastOpenedAt))"
     }
 
     private func iconName(for name: String) -> String {
