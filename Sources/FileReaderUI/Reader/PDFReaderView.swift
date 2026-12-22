@@ -255,9 +255,10 @@ public struct PDFReaderView: View {
         controller: PDFAnnotationController,
         palette: Tokens.Palette
     ) -> some View {
+        // 批注显隐由 UIKit 侧开关，SwiftUI 靠读一次 revision 重算图标
+        let annotationsVisible = controller.isAnnotationDisplayEnabled
+        let _ = chromeRevision
         HStack(spacing: 8) {
-            let annotationsVisible = controller.isAnnotationDisplayEnabled
-            _ = chromeRevision
 
             toolbarButton("返回", systemImage: "chevron.left") {
                 if controller.hasUnsavedChanges { showExitChoice = true } else { dismiss() }

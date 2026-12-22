@@ -99,6 +99,15 @@ struct PDFKitRepresentable: UIViewRepresentable {
         )
     }
 
+    /// 视图被回收时注销通知观察者（主线程上下文，可以安全碰 Coordinator）。
+    static func dismantleUIView(_ uiView: PDFView, coordinator: Coordinator) {
+        coordinator.unbind()
+    }
+
+    /// PDFKit / UIKit 在 iOS 26 SDK 里都是 main-actor 隔离的，Coordinator 必须一起进主线程：
+    /// 否则 Swift 6 严格并发下，`PDFView.document`、`currentPage`、`convert(_:from:)` 这些
+    /// 调用全被判成跨隔离域访问。它是 UIKit 侧对象，本来也只会被主线程碰到。
+    @MainActor
     final class Coordinator: NSObject {
 
         var onTap: () -> Void
@@ -112,8 +121,6 @@ struct PDFKitRepresentable: UIViewRepresentable {
         private var inkPointsInPage: [CGPoint] = []
 
         private weak var pdfView: PDFView?
-        private var observer: NSObjectProtocol?
-        private var pageObserver: NSObjectProtocol?
         private var lastClearToken = 0
         private var lastJump: PDFJump?
         private var lastPageIndex: Int
@@ -136,33 +143,35 @@ struct PDFKitRepresentable: UIViewRepresentable {
             self.onInkFinished = onInkFinished
         }
 
-        deinit {
-            if let observer {
-                NotificationCenter.default.removeObserver(observer)
-            }
-            if let pageObserver {
-                NotificationCenter.default.removeObserver(pageObserver)
-            }
-        }
-
         /// PDFView 没有 selection delegate，只能听 `PDFViewSelectionChanged`。
+        /// 用 selector 而不是闭包观察者：闭包版在 Swift 6 下是 `@Sendable`，捕获本类会触发 Sendable 检查。
         func bind(view: PDFView) {
             pdfView = view
-            observer = NotificationCenter.default.addObserver(
-                forName: .PDFViewSelectionChanged,
-                object: view,
-                queue: .main
-            ) { [weak self] _ in
-                self?.selectionChanged()
-            }
-            pageObserver = NotificationCenter.default.addObserver(
-                forName: .PDFViewPageChanged,
-                object: view,
-                queue: .main
-            ) { [weak self, weak view] _ in
-                guard let self, let view else { return }
-                self.reportCurrentPage(in: view)
-            }
+            NotificationCenter.default.addObserver(
+                self,
+                selector: #selector(handleSelectionChanged),
+                name: .PDFViewSelectionChanged,
+                object: view
+            )
+            NotificationCenter.default.addObserver(
+                self,
+                selector: #selector(handlePageChanged),
+                name: .PDFViewPageChanged,
+                object: view
+            )
+        }
+
+        func unbind() {
+            NotificationCenter.default.removeObserver(self)
+        }
+
+        @objc private func handleSelectionChanged() {
+            selectionChanged()
+        }
+
+        @objc private func handlePageChanged() {
+            guard let view = pdfView else { return }
+            reportCurrentPage(in: view)
         }
 
         /// 只在页码真的变了时才回调，避免滚动时反复写库。
@@ -300,7 +309,8 @@ final class InkHostingPDFView: PDFView {
 /// 手势竞争赢不了；用一层透明视图接管最省事，也保证手绘模式下不会误滚动。
 final class InkCaptureView: UIView {
 
-    var onPan: ((UIPanGestureRecognizer) -> Void)?
+    /// 回调固定发生在主线程：`UIView` 的手势识别本来就在主线程，标注隔离后调用方不必再包一层。
+    var onPan: (@MainActor (UIPanGestureRecognizer) -> Void)?
 
     /// 正在画的一笔，坐标为本视图坐标；置空即清除预览。
     var previewPoints: [CGPoint] = [] {
