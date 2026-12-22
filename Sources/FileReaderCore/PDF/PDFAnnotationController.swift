@@ -396,10 +396,10 @@ public final class PDFAnnotationController {
     /// 手绘 / 签名是自绘子类（`InkPDFAnnotation` / `SignaturePDFAnnotation`），
     /// 画面来自 `draw(with:in:)`，PDFKit 序列化时不写这部分 —— 写回前必须换成图片注释。
     ///
-    /// - Note: 只在 UIKit 上做渲染（iOS 是唯一出货平台）。macOS 走 `swift test`，这条路径直接跳过。
+    /// - Note: 渲染走纯 CoreGraphics，两个平台同一份代码。**不要**在这里加 `#if canImport(UIKit)`：
+    ///   加了以后 macOS 上整段被编译掉，`swift test` 会「通过」一个根本没压平的写回（B24 就是这样漏掉的）。
     /// - Throws: 渲染不出位图时直接失败（并把已换掉的部分还原）。跳过等于让那条笔迹在文件里蒸发。
     private func flattenSelfDrawnAnnotations() throws -> [FlattenRecord] {
-        #if canImport(UIKit)
         var records: [FlattenRecord] = []
         for pageIndex in 0..<document.pageCount {
             guard let page = document.page(at: pageIndex) else { continue }
@@ -430,9 +430,6 @@ public final class PDFAnnotationController {
             }
         }
         return records
-        #else
-        return []
-        #endif
     }
 
     private func revertFlatten(_ records: [FlattenRecord]) {
