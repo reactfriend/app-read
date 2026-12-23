@@ -7,7 +7,8 @@ import FileReaderCore
 /// 行距、段距按 v3.1.1 已移除，本页不出现这两项。
 public struct SettingsView: View {
 
-    @State private var store = SettingsStore()
+    /// 全局默认设置的唯一实例由 `RootTabView` 经 environment 下发（BUG 清单 B28）
+    @Environment(SettingsStore.self) private var store
     @State private var showRecycleBin = false
 
     public init() {}
@@ -156,8 +157,9 @@ struct RecycleBinView: View {
     @State private var entries: [TrashEntry] = []
     @State private var pendingPurge: TrashEntry?
     @State private var confirmEmpty = false
-    /// 彻底删除后顺手清掉文件级阅读设置，别留死键（BUG 清单 B08）
-    @State private var settingsStore = SettingsStore()
+    /// 彻底删除后顺手清掉文件级阅读设置，别留死键（BUG 清单 B08）；
+    /// 与其它页共用同一实例（B28），恢复时才能把设置带到新路径（B27）
+    @Environment(SettingsStore.self) private var settingsStore
     /// 失败才弹 alert；恢复、清空这类成功反馈走提示条
     @State private var message: String?
     @State private var notice: String?
@@ -258,25 +260,53 @@ struct RecycleBinView: View {
     private func reload() {
         // 打开回收站时先按 30 天规则清一遍，过期项不该再出现在列表里
         _ = store.purgeExpired()
-        entries = store.load()
+        let loaded = store.loadDetailed()
+        entries = loaded.entries
+        // 索引重建过：真实删除时间已丢失，保留期从今天重算（BUG 清单 B30），得让用户知道
+        if loaded.didRebuildIndex, !entries.isEmpty {
+            notice = "回收站索引已重建，保留期从今天重新计算"
+        }
     }
 
     private func restore(_ entry: TrashEntry) {
         do {
-            switch try store.restore(entry) {
-            case .restored(let url):
+            let outcome = try store.restore(entry)
+            let url: URL
+            switch outcome {
+            case .restored(let restored):
+                url = restored
                 notice = "已恢复：「\(url.lastPathComponent)」"
-            case .renamed(_, let newName):
+            case .renamed(let renamed, let newName):
+                url = renamed
                 notice = "原位置已有同名文件，已恢复为「\(newName)」"
-            case .fellBackToRoot(let url):
+            case .fellBackToRoot(let fellBack):
+                url = fellBack
                 notice = "原文件夹已不存在，已恢复到根目录：「\(url.lastPathComponent)」"
             }
+            followRestore(entry: entry, to: url)
             reload()
         } catch let error as TrashError {
             message = error.message
         } catch {
             message = "恢复失败：\(error.localizedDescription)"
         }
+    }
+
+    /// 恢复不是「原样回来」：改名、回根目录都会换路径，读到第几页与文件级设置得跟过去
+    /// （BUG 清单 B27）。不迁移的话，下一次启动对账会把旧记录当孤儿删掉。
+    private func followRestore(entry: TrashEntry, to url: URL) {
+        // 只处理落在库内的落位；库外（理论上不会发生）宁可不迁，也不写坏键
+        guard PathRelation.isSameOrDescendant(url, of: rootURL) else { return }
+        let newPath = PathRelation.relativePath(of: url, in: rootURL)
+        guard !newPath.isEmpty, newPath != entry.originalRelativePath else { return }
+
+        PersistenceCascade.rekey(
+            from: entry.originalRelativePath,
+            to: newPath,
+            isDirectory: entry.isDirectory,
+            context: modelContext
+        )
+        settingsStore.rekey(relativePath: entry.originalRelativePath, to: newPath)
     }
 
     private func purgePending() {

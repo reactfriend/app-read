@@ -226,6 +226,14 @@
 | B29 | 已修，**macOS 实跑通过** | `InkPDFAnnotation.draw` 去掉 `translateBy(bounds.minX, minY)`，直接按页坐标描边；依据 Apple 文档「`draw(with:in:)` 用页空间坐标、原点在页左下角」，签名那条（平移到 bounds 原点 + 局部坐标）等价，不动。位图渲染的坐标映射同步对齐 | `testInkBitmapHasPixels` 通过：压平出来的位图真有笔迹像素 |
 | — | 过程记录 | 前两版失败原因：①渲染用 `UIGraphicsImageRenderer` 包在 `#if canImport(UIKit)` 里 → macOS 整条压平链被编译掉，重开后注释类型仍是 `"Ink"`；②改用 CoreGraphics 后忘了删 `flattenSelfDrawnAnnotations` 里的同名 `#if`；③KVC 回读 `AP` 在 macOS 上恒为 nil（AP 是间接流对象），改成数字节 | run `51035891311`（`74d26a5`）、`51038915641`（`f271f8d`）两次红即①②③，可回溯 |
 
+### 修复状态（2026-12-23，B27 → B28 → B30）
+
+| 条目 | 状态 | 改了什么 | 验证到哪一步 |
+|---|---|---|---|
+| B27 | 已修，**纯层单测 + 待 iOS 编译** | `RecycleBinView.restore` 拿到三种 outcome 的实际落位 URL 后统一走 `followRestore`：先 `PathRelation.isSameOrDescendant` 确认在库内，再 `PersistenceCascade.rekey(from:原相对路径,to:新相对路径,isDirectory:)` + `settingsStore.rekey(relativePath:to:)` | `PersistenceCascade.rekey` 本身有 Core 用例（改名/文件夹搬家/目标已有记录三条）；回收站这一侧是 UI 层接线，本机编译不到，靠 iOS 编译门 |
+| B28 | 已修，**待 iOS 编译** | 改单一数据源：`RootTabView` 建唯一 `SettingsStore` 经 `.environment()` 下发，`LibraryView` / `PDFReaderView` / `SettingsView` / `RecycleBinView` 全部改成 `@Environment(SettingsStore.self)`，不再各自 new；另给每个写操作前 `reload()`，`persist()` 的全量覆写不再拿陈旧副本覆盖别人的键 | 同上（UI 层）；`reload()` 的语义靠「写前重读」保证，没有可离线跑的用例 |
+| B30 | 已修，**纯层单测实跑通过** | `rebuildEntriesFromDirectory(now:)` 的 `deletedAt` 改取当前时刻，不再用文件修改时间；新增 `loadDetailed()` 回报 `didRebuildIndex`，回收站打开时提示「索引已重建，保留期从今天重新计算」 | 新增 2 条用例：`rebuiltEntriesStartRetentionTodayInsteadOfModificationDate`（200 天前改动的文件，重建后 remainingDays == 30、`purgeExpired` 不删）、`intactManifestIgnoresModificationDate`（清单完好时修改时间完全不参与判定）。本机 `swift test` 73 例全过 |
+
 ### B24 手绘与签名写回文件后消失
 
 - 位置：`PDFAnnotationController.swift:318`（`save(to:)`）、`:390` `InkPDFAnnotation`、`:430` `SignaturePDFAnnotation`

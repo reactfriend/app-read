@@ -91,6 +91,21 @@ public struct TrashStore {
 
     // MARK: - 读取
 
+    /// `load()` 的展开结果：除了条目，还告诉调用方「这次是不是重建了清单」。
+    ///
+    /// 重建意味着真实删除时间已经无从得知，保留期只能从今天重新开始算（`docs/BUG清单.md` B30），
+    /// UI 要据此提示用户，否则用户会以为「刚删的东西怎么只剩 30 天」却不知道计时被重置过。
+    public struct LoadResult: Equatable, Sendable {
+        public let entries: [TrashEntry]
+        /// 清单缺失或损坏、按磁盘内容重建过
+        public let didRebuildIndex: Bool
+
+        public init(entries: [TrashEntry], didRebuildIndex: Bool) {
+            self.entries = entries
+            self.didRebuildIndex = didRebuildIndex
+        }
+    }
+
     /// 读取回收站。
     ///
     /// 对账口径（`docs/BUG清单.md` B01 / B02）：
@@ -100,22 +115,19 @@ public struct TrashStore {
     /// - 只有清单完好时才清扫「文件在、清单没有」的孤儿，且只清创建超过
     ///   `orphanGracePeriod` 的，给写入中断留一个可回滚窗口。
     public func load() -> [TrashEntry] {
+        loadDetailed().entries
+    }
+
+    /// 同 `load()`，额外回报是否重建过清单。
+    public func loadDetailed(now: Date = Date()) -> LoadResult {
         switch decodeManifest() {
         case .missing:
-            let rebuilt = rebuildEntriesFromDirectory()
-            if !rebuilt.isEmpty {
-                try? persist(rebuilt)
-            }
-            return rebuilt
+            return rebuildAndPersist(now: now)
 
         case .corrupt:
             // 先留存坏清单，再按文件名重建：文件是用户的东西，不能因为索引坏了就删
             backUpCorruptManifest()
-            let rebuilt = rebuildEntriesFromDirectory()
-            if !rebuilt.isEmpty {
-                try? persist(rebuilt)
-            }
-            return rebuilt
+            return rebuildAndPersist(now: now)
 
         case .ok(let entries):
             let alive = entries.filter { entry in
@@ -125,8 +137,19 @@ public struct TrashStore {
             if alive.count != entries.count {
                 try? persist(alive)
             }
-            return alive.sorted { $0.deletedAt > $1.deletedAt }
+            return LoadResult(
+                entries: alive.sorted { $0.deletedAt > $1.deletedAt },
+                didRebuildIndex: false
+            )
         }
+    }
+
+    private func rebuildAndPersist(now: Date) -> LoadResult {
+        let rebuilt = rebuildEntriesFromDirectory(now: now)
+        if !rebuilt.isEmpty {
+            try? persist(rebuilt)
+        }
+        return LoadResult(entries: rebuilt, didRebuildIndex: true)
     }
 
     /// 距离自动清理还剩几天。
@@ -183,7 +206,7 @@ public struct TrashStore {
         }
         var entries = readEntries()
         if entries.isEmpty, case .missing = decodeManifest() {
-            entries = rebuildEntriesFromDirectory()
+            entries = rebuildEntriesFromDirectory(now: now)
         }
         entries.insert(entry, at: 0)
         try persist(entries)
@@ -366,9 +389,13 @@ public struct TrashStore {
 
     /// 按 `.trash` 里的实际文件名重建条目。
     ///
-    /// 存储名格式是 `UUID_原名`，所以即使清单丢了也能还原显示名与删除时间；
+    /// 存储名格式是 `UUID_原名`，所以即使清单丢了也能还原显示名；
     /// 原目录无从得知时落到根目录，恢复结果由 UI 提示「原位置未知」。
-    private func rebuildEntriesFromDirectory() -> [TrashEntry] {
+    ///
+    /// 删除时间**不取文件修改时间**（`docs/BUG清单.md` B30）：半年前就不再改动的文件
+    /// 一旦按修改时间算，重建后当场判过期、启动即被真删。这里统一取当前时刻，
+    /// 保留期从今天重新计时——宁可多留 30 天，也不能让索引损坏变成永久删除。
+    private func rebuildEntriesFromDirectory(now: Date) -> [TrashEntry] {
         var isDir: ObjCBool = false
         guard fileManager.fileExists(atPath: trashURL.path, isDirectory: &isDir), isDir.boolValue else {
             return []
@@ -379,15 +406,13 @@ public struct TrashStore {
             let url = trashURL.appendingPathComponent(name)
             var itemIsDirectory: ObjCBool = false
             guard fileManager.fileExists(atPath: url.path, isDirectory: &itemIsDirectory) else { continue }
-            let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?
-                .contentModificationDate ?? Date()
             let parsed = Self.parseStoredName(name)
             rebuilt.append(TrashEntry(
                 id: parsed.id ?? UUID(),
                 originalRelativePath: parsed.displayName,
                 name: parsed.displayName,
                 isDirectory: itemIsDirectory.boolValue,
-                deletedAt: modified,
+                deletedAt: now,
                 byteSize: byteSize(at: url, isDirectory: itemIsDirectory.boolValue),
                 storedName: name
             ))

@@ -36,6 +36,18 @@ public final class SettingsStore {
 
     // MARK: - 读取
 
+    /// 从 `defaults` 重读全局默认与全部覆盖（BUG 清单 B28）。
+    ///
+    /// 每个 `persist()` 都是全量覆写，所以任何一次写之前都得先看到磁盘上的最新真相：
+    /// 否则阅读器里刚写的文件级覆盖，会被文件库那份陈旧副本的 `rekey` 直接抹掉。
+    public func reload() {
+        global = Self.decode(ReaderSettings.self, from: defaults.data(forKey: globalKey)) ?? global
+        let stored = Self.decode([String: ReaderSettings.Override].self, from: defaults.data(forKey: overrideKey)) ?? [:]
+        let migrated = Self.migrated(stored, rootURL: rootURL)
+        overrides = migrated
+        if migrated != stored { persist() }
+    }
+
     public func settings(for fileURL: URL) -> ReaderSettings {
         global.resolved(with: overrides[key(for: fileURL)])
     }
@@ -48,6 +60,7 @@ public final class SettingsStore {
 
     /// 设置页：改全局默认，并清空所有文件级覆盖（文档 §10）。
     public func updateGlobal(_ settings: ReaderSettings) {
+        reload()
         global = settings
         overrides.removeAll()
         persist()
@@ -55,6 +68,7 @@ public final class SettingsStore {
 
     /// 阅读器内：只作用于当前文件，存差异项。
     public func setOverride(for fileURL: URL, settings: ReaderSettings) {
+        reload()
         let key = key(for: fileURL)
         guard !key.isEmpty else { return }
         let diff = settings.difference(from: global)
@@ -67,17 +81,32 @@ public final class SettingsStore {
     }
 
     public func clearOverride(for fileURL: URL) {
+        reload()
         overrides.removeValue(forKey: key(for: fileURL))
         persist()
     }
 
-    // MARK: - 跟随改名 / 移动（BUG 清单 B08）
+    // MARK: - 跟随改名 / 移动（BUG 清单 B08 / B27）
 
     /// 改名或移动后把设置带到新路径；`oldURL` 是文件夹时连子树一并迁。
     public func rekey(from oldURL: URL, to newURL: URL) {
-        let oldKey = key(for: oldURL)
-        let newKey = key(for: newURL)
-        let mapping = SettingsScope.rekeyed(overrides.keys, from: oldKey, to: newKey)
+        rekey(relativePath: key(for: oldURL), to: key(for: newURL))
+    }
+
+    /// 回收站恢复只拿得到「原相对路径 + 新落位 URL」，所以再留一个这类入口（B27）。
+    public func rekey(relativePath oldPath: String, toURL newURL: URL) {
+        rekey(relativePath: oldPath, to: key(for: newURL))
+    }
+
+    /// 库内相对路径（不是绝对路径）。读不到库内位置时返回空串。
+    public func relativePath(of url: URL) -> String {
+        key(for: url)
+    }
+
+    /// 两侧都用相对路径的底层实现。`oldPath` 是文件夹时按前缀迁整个子树。
+    public func rekey(relativePath oldPath: String, to newPath: String) {
+        reload()
+        let mapping = SettingsScope.rekeyed(overrides.keys, from: oldPath, to: newPath)
         guard !mapping.isEmpty else { return }
 
         var next: [String: ReaderSettings.Override] = [:]
@@ -95,6 +124,7 @@ public final class SettingsStore {
 
     /// 回收站只拿得到相对路径（文件已不在原位），单独留一个按相对路径清理的入口。
     public func removeOverrides(relativePath: String) {
+        reload()
         let base = relativePath.hasPrefix("/")
             ? key(for: URL(fileURLWithPath: relativePath))
             : relativePath

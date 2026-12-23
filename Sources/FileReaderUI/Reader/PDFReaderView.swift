@@ -16,7 +16,8 @@ public struct PDFReaderView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
 
-    @State private var settingsStore = SettingsStore()
+    /// 文件级设置的唯一实例由 `RootTabView` 经 environment 下发（BUG 清单 B28）
+    @Environment(SettingsStore.self) private var settingsStore
     @State private var session: ReaderSessionStore?
     @State private var document: PDFDocument?
     @State private var controller: PDFAnnotationController?

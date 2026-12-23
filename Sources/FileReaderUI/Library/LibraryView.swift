@@ -27,8 +27,9 @@ struct DirectoryView: View {
     @Environment(InboxStore.self) private var inbox: InboxStore?
 
     @State private var store: LibraryStore
-    /// 文件级阅读设置：改名/移动后要跟着文件走（BUG 清单 B08）
-    @State private var settingsStore = SettingsStore()
+    /// 文件级阅读设置：改名/移动后要跟着文件走（BUG 清单 B08）。
+    /// 单一实例由 `RootTabView` 经 environment 下发，禁止在这儿自己 `SettingsStore()`（B28）
+    @Environment(SettingsStore.self) private var settingsStore
     /// 撤销栈（文档 §4.2）：删除、移动、改名、新建文件夹各可撤 10 条
     @State private var undo = LibraryUndoStore()
 

@@ -19,6 +19,9 @@ public struct RootTabView: View {
 
     @State private var isReady = false
     @State private var inbox = InboxStore()
+    /// 全局唯一的设置存储（BUG 清单 B28）：各页只读这一份，避免各自 `SettingsStore()`
+    /// 读到陈旧副本、写回时把别人刚存的覆盖抹掉。
+    @State private var settings = SettingsStore()
 
     /// 当前 Tab：给 CI 截图用启动参数指定，正常启动就是 0（文件库）
     @State private var selectedTab = 0
@@ -51,6 +54,7 @@ public struct RootTabView: View {
             }
         }
         .environment(inbox)
+        .environment(settings)
         .task { launch() }
         // 截图专用入口（ScreenshotLaunch 内部只在 DEBUG 放行，Release 里永远为 nil）
         .fullScreenCover(item: $screenshotFile) { file in

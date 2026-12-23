@@ -377,6 +377,59 @@ struct TrashStoreTests {
         #expect(FileManager.default.fileExists(atPath: store.trashURL.path))
         #endif
     }
+
+    /// B30：清单重建时不能拿文件修改时间当删除时间，否则「半年没改动」的文件
+    /// 会当场判过期、启动即被真删。
+    @Test func rebuiltEntriesStartRetentionTodayInsteadOfModificationDate() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let store = TrashStore(rootURL: root)
+        try FileManager.default.createDirectory(at: store.trashURL, withIntermediateDirectories: true)
+
+        // 手搓一个「清单已丢」的局面：目录里有文件、没有 manifest，且修改时间是 200 天前
+        let stored = store.trashURL.appendingPathComponent("\(UUID().uuidString)_旧笔记.txt")
+        try Data("旧内容".utf8).write(to: stored)
+        let longAgo = Date().addingTimeInterval(-200 * 86_400)
+        try FileManager.default.setAttributes([.modificationDate: longAgo], ofItemAtPath: stored.path)
+
+        let loaded = store.loadDetailed()
+
+        #expect(loaded.didRebuildIndex)
+        let entry = try #require(loaded.entries.first)
+        #expect(entry.name == "旧笔记.txt")
+        // 删除时间取「现在」，不是 200 天前
+        #expect(abs(entry.deletedAt.timeIntervalSinceNow) < 120)
+        #expect(store.remainingDays(for: entry) == ImportLimits.trashRetentionDays)
+
+        // 关键后果：重建后第一次惰性清理不能把这文件真删掉
+        let purged = store.purgeExpired()
+        #expect(purged.isEmpty)
+        #expect(FileManager.default.fileExists(atPath: stored.path))
+    }
+
+    /// B30 的对照面：清单完好时，磁盘上的修改时间完全不参与过期判定。
+    @Test func intactManifestIgnoresModificationDate() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let file = try writeFile("keep.txt", in: root)
+        let store = TrashStore(rootURL: root)
+        let entry = try store.moveToTrash(at: file, isDirectory: false, relativePath: "keep.txt")
+
+        // 把回收站里的副本改成「一年前动过」，再重新读清单
+        let stored = store.trashURL.appendingPathComponent(entry.storedName)
+        try FileManager.default.setAttributes(
+            [.modificationDate: Date().addingTimeInterval(-365 * 86_400)],
+            ofItemAtPath: stored.path
+        )
+
+        let loaded = store.loadDetailed()
+        #expect(!loaded.didRebuildIndex)
+        let again = try #require(loaded.entries.first)
+        #expect(abs(again.deletedAt.timeIntervalSince(entry.deletedAt)) < 2)
+        #expect(store.purgeExpired().isEmpty)
+    }
 }
 
 /// 只让 `moveItem` 失败，其余文件操作照常——用来验证清单回滚路径。
