@@ -38,6 +38,8 @@ struct PDFKitRepresentable: UIViewRepresentable {
         view.autoScales = true
         view.displayDirection = .vertical
         view.backgroundColor = background
+        // 阅读器本身已经全屏，PDFView 不必再按安全区留白（否则正文上方会出现一条灰带）
+        view.insetsLayoutMarginsFromSafeArea = false
         // 整屏阅读：连续滚动模式下页面之间默认留一圈 pageBreakMargins，
         // 12pt 的缝叠在 390pt 宽的屏上会显得「一页一张纸、上下都是灰」，
         // 去掉缝隙并关掉分页阴影，正文才真正铺满。
@@ -341,6 +343,17 @@ final class InkHostingPDFView: PDFView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        // 整屏阅读：PDFView 内部那个 UIScrollView 默认按安全区做 contentInset，
+        // 全屏阅读器里就会在正文上方留一条几十 pt 的灰带，页面看着「缩小了一圈」。
+        // 这里直接把安全区补偿和额外内边距清零；用户手动缩放产生的 inset 不动。
+        for case let scroll as UIScrollView in subviews {
+            if scroll.contentInsetAdjustmentBehavior != .never {
+                scroll.contentInsetAdjustmentBehavior = .never
+            }
+            if scroll.contentInset != .zero {
+                scroll.contentInset = .zero
+            }
+        }
         guard let inkLayerView, inkLayerView.superview === self else { return }
         if inkLayerView.frame != bounds { inkLayerView.frame = bounds }
         bringSubviewToFront(inkLayerView)

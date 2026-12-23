@@ -58,10 +58,76 @@ final class FileReaderUITests: XCTestCase {
         sleep(1)
         shot(app, "03b-阅读器工具条再展开")
         XCTAssertTrue(waitHittable(back), "再点正文工具条应重新展开，「返回」不可点\n\(app.debugDescription)")
+
+        // 2b. 工具条新项：目录 / 搜索 / 书签（需求第 5 条）
+        let outline = app.buttons["目录"]
+        XCTAssertTrue(waitHittable(outline), "工具条上没有「目录」")
+        outline.tap()
+        XCTAssertTrue(
+            app.navigationBars["目录"].waitForExistence(timeout: 8),
+            "点「目录」没打开目录面板\n\(app.debugDescription)"
+        )
+        shot(app, "03c-目录面板")
+        app.buttons["完成"].firstMatch.tap()
+        sleep(1)
+
+        let search = app.buttons["搜索"]
+        XCTAssertTrue(waitHittable(search), "工具条上没有「搜索」")
+        search.tap()
+        let searchField = app.searchFields.firstMatch
+        XCTAssertTrue(searchField.waitForExistence(timeout: 8), "搜索面板没有输入框")
+        searchField.tap()
+        searchField.typeText("FileReader")
+        // 示例 PDF 的正文就是「FileReader sample PDF」，第一页必须命中
+        let hit = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "第 1 页")).firstMatch
+        XCTAssertTrue(hit.waitForExistence(timeout: 10), "搜索没有命中第 1 页\n\(app.debugDescription)")
+        shot(app, "03d-搜索命中")
+        app.buttons["完成"].firstMatch.tap()
+        sleep(1)
+
+        let bookmark = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "书签")).firstMatch
+        XCTAssertTrue(waitHittable(bookmark), "工具条上没有「书签」")
+        bookmark.tap()
+        let addBookmark = app.buttons["加书签"]
+        XCTAssertTrue(waitHittable(addBookmark), "书签面板里没有「加书签」\n\(app.debugDescription)")
+        addBookmark.tap()
+        XCTAssertTrue(
+            elementBeginning(with: "第 1 页", in: app).waitForExistence(timeout: 5),
+            "加书签后列表里没有第 1 页"
+        )
+        shot(app, "03e-书签面板")
+        app.buttons["完成"].firstMatch.tap()
+        sleep(1)
+
         back.tap()
 
-        // 3. 回到列表 → 最近阅读
+        // 3. 回列表：居中「新增」弹窗 → 新增文件（需求第 6 条）
         XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 10), "没回到文件列表")
+        let add = app.buttons["新增"]
+        XCTAssertTrue(waitHittable(add), "文件库工具栏没有「新增」")
+        add.tap()
+        XCTAssertTrue(
+            app.staticTexts["新增文件夹"].waitForExistence(timeout: 5),
+            "「新增」没有打开居中弹窗\n\(app.debugDescription)"
+        )
+        shot(app, "03f-新增居中弹窗")
+
+        let newFile = buttonBeginning(with: "新增文件", in: app)
+        XCTAssertTrue(waitHittable(newFile), "居中弹窗里没有「新增文件」")
+        newFile.tap()
+
+        let nameField = app.textFields.firstMatch
+        XCTAssertTrue(nameField.waitForExistence(timeout: 5), "新建文件没有名称输入框")
+        nameField.tap()
+        nameField.typeText("走查笔记.txt")
+        app.alerts.buttons["创建"].firstMatch.tap()
+        XCTAssertTrue(
+            elementBeginning(with: "走查笔记.txt", in: app).waitForExistence(timeout: 10),
+            "新建的文件没有出现在列表里\n\(app.debugDescription)"
+        )
+        shot(app, "03g-新建文件完成")
+
+        // 4. 最近阅读
         app.tabBars.buttons["最近阅读"].tap()
         XCTAssertTrue(
             app.staticTexts["示例文档.pdf"].firstMatch.waitForExistence(timeout: 10),
@@ -69,7 +135,7 @@ final class FileReaderUITests: XCTestCase {
         )
         shot(app, "04-最近阅读")
 
-        // 4. 设置：现在分「回收站 / 文本设置 / 关于」三列，主题在「文本设置」子页里
+        // 5. 设置：现在分「回收站 / 文本设置 / 关于」三列，主题在「文本设置」子页里
         app.tabBars.buttons["设置"].tap()
         let textSettings = buttonBeginning(with: "文本设置", in: app)
         XCTAssertTrue(scrollToHittable(textSettings, in: app), "设置页没找到「文本设置」入口")
@@ -88,28 +154,37 @@ final class FileReaderUITests: XCTestCase {
         // 回设置根页：导航返回按钮的文字是上一页标题
         app.navigationBars.buttons.element(boundBy: 0).tap()
 
-        // 5. 回收站：设置页第一列，下钻后恢复那条种子条目，确认列表变空
+        // 6. 回收站：批量选择 → 恢复（需求第 10 条：复选框 + 批量恢复/删除）
         let trashEntry = buttonBeginning(with: "回收站", in: app)
         XCTAssertTrue(scrollToHittable(trashEntry, in: app), "设置页没找到回收站入口")
         trashEntry.tap()
 
-        let entryRow = app.staticTexts["待删除笔记.txt"].firstMatch
+        let entryRow = elementBeginning(with: "待删除笔记.txt", in: app)
         XCTAssertTrue(entryRow.waitForExistence(timeout: 10), "回收站里没看到种子条目")
         shot(app, "06-回收站有条目")
 
-        // 恢复是行上的左滑操作（向右滑出「恢复」），不是行里常驻的按钮
-        entryRow.swipeRight()
-        let restore = app.buttons["恢复"].firstMatch
-        XCTAssertTrue(waitHittable(restore, timeout: 5), "左滑条目后没有「恢复」按钮")
-        restore.tap()
+        let select = app.buttons["选择"].firstMatch
+        XCTAssertTrue(waitHittable(select), "回收站没有「选择」")
+        select.tap()
+        XCTAssertTrue(waitHittable(app.buttons["全选"]), "进入选择后没有「全选」")
+        shot(app, "06b-回收站选择态")
+
+        // 未勾选时批量按钮应当是禁用的
+        let batchRestore = app.buttons["恢复"].firstMatch
+        XCTAssertTrue(batchRestore.exists, "批量条上没有「恢复」")
+        XCTAssertFalse(batchRestore.isEnabled, "没勾选任何条目时「恢复」不该可点")
+
+        entryRow.tap()
+        XCTAssertTrue(batchRestore.isEnabled, "勾选后「恢复」应可点")
+        batchRestore.tap()
         sleep(1)
         XCTAssertTrue(
             app.staticTexts["回收站是空的"].firstMatch.waitForExistence(timeout: 5),
-            "点恢复后条目没消失"
+            "批量恢复后条目没消失"
         )
         shot(app, "07-回收站已恢复")
 
-        // 6. 回文件库收尾，确认恢复的文件回到了列表
+        // 7. 回文件库收尾，确认恢复的文件回到了列表
         app.tabBars.buttons["文件库"].tap()
         sleep(1)
         shot(app, "08-恢复后的文件列表")
@@ -121,6 +196,15 @@ final class FileReaderUITests: XCTestCase {
     @MainActor
     private func buttonBeginning(with prefix: String, in app: XCUIApplication) -> XCUIElement {
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", prefix)).firstMatch
+    }
+
+    /// 列表行把图标/标题/副标题合成一个无障碍元素，按完整标题取会取不到；
+    /// 这里在任意元素类型里按 label 前缀找，命中行本身（通常是 Button）。
+    @MainActor
+    private func elementBeginning(with prefix: String, in app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label BEGINSWITH %@", prefix))
+            .firstMatch
     }
 
     /// 每步都留一张图，xcresult 里能按名字翻
@@ -155,3 +239,4 @@ final class FileReaderUITests: XCTestCase {
         return false
     }
 }
+
