@@ -68,8 +68,7 @@ final class FileReaderUITests: XCTestCase {
             "点「目录」没打开目录面板\n\(app.debugDescription)"
         )
         shot(app, "03c-目录面板")
-        app.buttons["完成"].firstMatch.tap()
-        sleep(1)
+        closePanel(app, name: "目录")
 
         let search = app.buttons["搜索"]
         XCTAssertTrue(waitHittable(search), "工具条上没有「搜索」")
@@ -82,8 +81,7 @@ final class FileReaderUITests: XCTestCase {
         let hit = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "第 1 页")).firstMatch
         XCTAssertTrue(hit.waitForExistence(timeout: 10), "搜索没有命中第 1 页\n\(app.debugDescription)")
         shot(app, "03d-搜索命中")
-        app.buttons["完成"].firstMatch.tap()
-        sleep(1)
+        closePanel(app, name: "搜索")
 
         let bookmark = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "书签")).firstMatch
         XCTAssertTrue(waitHittable(bookmark), "工具条上没有「书签」")
@@ -96,8 +94,7 @@ final class FileReaderUITests: XCTestCase {
             "加书签后列表里没有第 1 页"
         )
         shot(app, "03e-书签面板")
-        app.buttons["完成"].firstMatch.tap()
-        sleep(1)
+        closePanel(app, name: "书签")
 
         back.tap()
 
@@ -207,6 +204,28 @@ final class FileReaderUITests: XCTestCase {
             .firstMatch
     }
 
+    /// 关弹层：正常是导航栏右上「完成」；搜索态下 SwiftUI 会用「取消」，都兜住；
+    /// 还不行就从导航栏往下滑关掉。三处面板共用，避免某一种形态变了就卡死整轮走查。
+    @MainActor
+    private func closePanel(_ app: XCUIApplication, name: String) {
+        for label in ["完成", "取消", "关闭"] {
+            let button = app.buttons[label].firstMatch
+            if waitHittable(button, timeout: 4) {
+                button.tap()
+                sleep(1)
+                return
+            }
+        }
+        if app.navigationBars[name].exists {
+            app.navigationBars[name].swipeDown()
+            sleep(1)
+        }
+        XCTAssertFalse(
+            app.navigationBars[name].exists,
+            "面板「\(name)」关不掉\n\(app.debugDescription)"
+        )
+    }
+
     /// 每步都留一张图，xcresult 里能按名字翻
     @MainActor
     private func shot(_ app: XCUIApplication, _ name: String) {
@@ -239,4 +258,5 @@ final class FileReaderUITests: XCTestCase {
         return false
     }
 }
+
 

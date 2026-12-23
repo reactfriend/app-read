@@ -341,11 +341,18 @@ final class InkHostingPDFView: PDFView {
 
     weak var inkLayerView: UIView?
 
+    #if DEBUG
+    /// 只在第一轮真实布局后打一次几何信息，避免刷屏（排查「页面不贴顶、看着变小」用）
+    private var didLogGeometry = false
+    #endif
+
     override func layoutSubviews() {
         super.layoutSubviews()
         // 整屏阅读：PDFView 内部那个 UIScrollView 默认按安全区做 contentInset，
-        // 全屏阅读器里就会在正文上方留一条几十 pt 的灰带，页面看着「缩小了一圈」。
-        // 这里直接把安全区补偿和额外内边距清零；用户手动缩放产生的 inset 不动。
+        // 全屏阅读器里就会在正文上方留一条灰带，页面看着「缩小了一圈」。
+        // 这里把安全区补偿清零，并在「整页都装得下」时把文档顶到第一行，
+        // 而不是让 PDFKit 把短页面在可视区里上下居中。用户手动放大后不加干预。
+        var visibleScroll: UIScrollView?
         for case let scroll as UIScrollView in subviews {
             if scroll.contentInsetAdjustmentBehavior != .never {
                 scroll.contentInsetAdjustmentBehavior = .never
@@ -353,11 +360,56 @@ final class InkHostingPDFView: PDFView {
             if scroll.contentInset != .zero {
                 scroll.contentInset = .zero
             }
+            visibleScroll = scroll
+            break
         }
+        if let scroll = visibleScroll, bounds.height > 0 {
+            let fittingsHeight = scroll.bounds.height - scroll.adjustedContentInset.top - scroll.adjustedContentInset.bottom
+            if scroll.contentSize.height > 0, scroll.contentSize.height < fittingsHeight {
+                let top = -scroll.adjustedContentInset.top
+                if abs(scroll.contentOffset.y - top) > 0.5 {
+                    scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: top), animated: false)
+                }
+                // PDFKit 在内容比可视区短时会把文档视图整体居中，光改 offset 挪不动；
+                // 这里把文档视图的 y 归零，页面才真正贴住顶部。
+                if let doc = documentView, doc.frame.minY > 0.5 {
+                    var frame = doc.frame
+                    frame.origin.y = 0
+                    doc.frame = frame
+                }
+            }
+        }
+        #if DEBUG
+        logGeometryIfNeeded(scroll: visibleScroll)
+        #endif
         guard let inkLayerView, inkLayerView.superview === self else { return }
         if inkLayerView.frame != bounds { inkLayerView.frame = bounds }
         bringSubviewToFront(inkLayerView)
     }
+
+    #if DEBUG
+    private func logGeometryIfNeeded(scroll: UIScrollView?) {
+        guard !didLogGeometry, bounds.height > 1, let scroll else { return }
+        didLogGeometry = true
+        let mode: String
+        switch displayMode {
+        case .singlePage: mode = "singlePage"
+        case .singlePageContinuous: mode = "singlePageContinuous"
+        case .twoUp: mode = "twoUp"
+        case .twoUpContinuous: mode = "twoUpContinuous"
+        @unknown default: mode = "unknown"
+        }
+        let docFrame = documentView.map { NSStringFromCGRect($0.frame) } ?? "nil"
+        TapTrace.log(
+            "geometry mode=\(mode) page=\(currentPage.map { "\(document?.index(for: $0) ?? -1)" } ?? "nil") "
+            + "viewBounds=\(NSStringFromCGRect(bounds)) "
+            + "scrollBounds=\(NSStringFromCGRect(scroll.bounds)) contentSize=\(NSStringFromCGSize(scroll.contentSize)) "
+            + "inset=\(NSStringFromUIEdgeInsets(scroll.contentInset)) adjusted=\(NSStringFromUIEdgeInsets(scroll.adjustedContentInset)) "
+            + "offset=\(NSStringFromCGPoint(scroll.contentOffset)) docFrame=\(docFrame) "
+            + "scale=\(scaleFactor)"
+        )
+    }
+    #endif
 }
 
 /// 手绘捕获层：盖在 `PDFView` 上的透明 UIView，只负责收拖拽与画未完成的一笔。
