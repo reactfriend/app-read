@@ -399,13 +399,13 @@ final class InkHostingPDFView: PDFView {
         case .twoUpContinuous: mode = "twoUpContinuous"
         @unknown default: mode = "unknown"
         }
-        let docFrame = documentView.map { NSStringFromCGRect($0.frame) } ?? "nil"
+        let docFrame = documentView.map { "\($0.frame)" } ?? "nil"
         TapTrace.log(
             "geometry mode=\(mode) page=\(currentPage.map { "\(document?.index(for: $0) ?? -1)" } ?? "nil") "
-            + "viewBounds=\(NSStringFromCGRect(bounds)) "
-            + "scrollBounds=\(NSStringFromCGRect(scroll.bounds)) contentSize=\(NSStringFromCGSize(scroll.contentSize)) "
-            + "inset=\(NSStringFromUIEdgeInsets(scroll.contentInset)) adjusted=\(NSStringFromUIEdgeInsets(scroll.adjustedContentInset)) "
-            + "offset=\(NSStringFromCGPoint(scroll.contentOffset)) docFrame=\(docFrame) "
+            + "viewBounds=\(bounds) "
+            + "scrollBounds=\(scroll.bounds) contentSize=\(scroll.contentSize) "
+            + "inset=\(scroll.contentInset) adjusted=\(scroll.adjustedContentInset) "
+            + "offset=\(scroll.contentOffset) docFrame=\(docFrame) "
             + "scale=\(scaleFactor)"
         )
     }
