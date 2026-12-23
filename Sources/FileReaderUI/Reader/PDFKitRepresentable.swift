@@ -205,8 +205,10 @@ struct PDFKitRepresentable: UIViewRepresentable {
         }
 
         @objc func handleTap() {
-            // 有选区时不触发工具条开关，避免和划选抢手势
-            guard pdfView?.currentSelection == nil else { return }
+            // 有「真选区」时不触发工具条开关，避免和划选抢手势。
+            // 不能只判 `currentSelection == nil`：单击后 PDFKit 往往留下一个零长度选区，
+            // 那样第二下点正文就永远被挡回去（UI 走查实测：收起成功、展不开）。
+            if let text = pdfView?.currentSelection?.string, !text.isEmpty { return }
             onTap()
         }
 
