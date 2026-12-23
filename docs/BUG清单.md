@@ -230,8 +230,8 @@
 
 | 条目 | 状态 | 改了什么 | 验证到哪一步 |
 |---|---|---|---|
-| B27 | 已修，**纯层单测 + 待 iOS 编译** | `RecycleBinView.restore` 拿到三种 outcome 的实际落位 URL 后统一走 `followRestore`：先 `PathRelation.isSameOrDescendant` 确认在库内，再 `PersistenceCascade.rekey(from:原相对路径,to:新相对路径,isDirectory:)` + `settingsStore.rekey(relativePath:to:)` | `PersistenceCascade.rekey` 本身有 Core 用例（改名/文件夹搬家/目标已有记录三条）；回收站这一侧是 UI 层接线，本机编译不到，靠 iOS 编译门 |
-| B28 | 已修，**待 iOS 编译** | 改单一数据源：`RootTabView` 建唯一 `SettingsStore` 经 `.environment()` 下发，`LibraryView` / `PDFReaderView` / `SettingsView` / `RecycleBinView` 全部改成 `@Environment(SettingsStore.self)`，不再各自 new；另给每个写操作前 `reload()`，`persist()` 的全量覆写不再拿陈旧副本覆盖别人的键 | 同上（UI 层）；`reload()` 的语义靠「写前重读」保证，没有可离线跑的用例 |
+| B27 | 已修，**iOS 走查实测覆盖** | `RecycleBinView.restore` 拿到三种 outcome 的实际落位 URL 后统一走 `followRestore`：先 `PathRelation.isSameOrDescendant` 确认在库内，再 `PersistenceCascade.rekey(from:原相对路径,to:新相对路径,isDirectory:)` + `settingsStore.rekey(relativePath:to:)` | `PersistenceCascade.rekey` 有 Core 用例（改名/文件夹搬家/目标已有记录三条）；UI 侧由 run `51257476608`（commit `a4232cb`）的 `testClickThroughMainFlow` 真实点过：左滑条目 → 点「恢复」 → 列表变空 → 回文件库看到文件回来 |
+| B28 | 已修，**iOS 编译门 + 走查通过** | 改单一数据源：`RootTabView` 建唯一 `SettingsStore` 经 `.environment()` 下发，`LibraryView` / `PDFReaderView` / `SettingsView` / `RecycleBinView` 全部改成 `@Environment(SettingsStore.self)`，不再各自 new；另给每个写操作前 `reload()`，`persist()` 的全量覆写不再拿陈旧副本覆盖别人的键 | 同一轮走查里阅读器（fullScreenCover）与回收站（sheet）都真实打开过、都读到了同一个实例；`reload()` 的语义仍靠「写前重读」保证，没有可离线跑的用例 |
 | B30 | 已修，**纯层单测实跑通过** | `rebuildEntriesFromDirectory(now:)` 的 `deletedAt` 改取当前时刻，不再用文件修改时间；新增 `loadDetailed()` 回报 `didRebuildIndex`，回收站打开时提示「索引已重建，保留期从今天重新计算」 | 新增 2 条用例：`rebuiltEntriesStartRetentionTodayInsteadOfModificationDate`（200 天前改动的文件，重建后 remainingDays == 30、`purgeExpired` 不删）、`intactManifestIgnoresModificationDate`（清单完好时修改时间完全不参与判定）。本机 `swift test` 73 例全过 |
 
 ### B24 手绘与签名写回文件后消失
@@ -291,12 +291,15 @@
 
 | 条目 | 状态 | 改了什么 | 验证到哪一步 |
 |---|---|---|---|
-| B37 | 已修，**iOS 截图实测通过** | `RootTabView` 的 `.environment(inbox/settings/undo)` 挪到修饰链最外层；阅读器 `showToolbar` 初值改 `true` | run `51225925192`（commit `912c75e`）第 7 步重拍：`03-阅读器.png` 是真阅读页（底部工具条 5 个按钮）、`06-回收站.png` 是真回收站面板（`待删除笔记.txt · 剩余 30 天`），不再是 iOS 桌面 |
-| — | 过程记录（工具条点不开） | 同一轮 UI 走查暴露：默认展开 ✓、点正文收起 ✓、第二下展不开 ✗。失败时打印的无障碍树里文件库窗口与阅读器工具条并存、按钮 `{{8,792}}` 不可点 → 不是被 dismiss，是 `showToolbar` 仍为 false。根因是两处守卫只判「选区 == nil」，而单击后 PDFKit 会留一个零长度选区 | 修法见下一条；`f5ac7ec` 起两处都改成「string 非空才算划选」 |
-| B31 | 已修，**待 iOS 编译** | `MoveTargetPicker` 加 `isLoading`，算完候选才判空；空态给 `FREmptyState("没有可移动到的文件夹")` | UI 层，本机无 iOS 工具链；等 `ios-simulator` 编译门 |
-| B32 | 已修，**待 iOS 编译** | `LibraryView` 在 `fullScreenCover` 后补 `onChange(of: openFile == nil) → store.reload()` | 同上 |
+| B37 | 已修，**iOS 实测通过**（UI 走查全流程 passed） | `RootTabView` 的 `.environment(inbox/settings/undo)` 挪到修饰链最外层；阅读器 `showToolbar` 初值改 `true` | run `51225925192`（commit `912c75e`）第 7 步重拍：`03-阅读器.png` 是真阅读页（底部工具条 5 个按钮）、`06-回收站.png` 是真回收站面板（`待删除笔记.txt · 剩余 30 天`），不再是 iOS 桌面 |
+| — | 过程记录（工具条点不开）→ 已定位并修好 | 第一次修（`f5ac7ec` 改「string 非空才算划选」）实测无效。加 DEBUG 点按轨迹后拿到直接证据（run `51240867296` 的 `tap.log`）：两下点击都进来了、`showToolbar` 也确实在 true/false 之间来回切，但 AX 仍报 `Computed hit point {-1, -1}`。真正的坑是「常驻工具条 + `.opacity`/`.allowsHitTesting` 跟随状态」：透明度回来了、命中判定没回来 | `a8d6365` 改成 `if showToolbar { toolbar(...) }` + `.transition`，隐藏时整棵子树不在层级里。run `51257476608`（commit `a4232cb`）`testClickThroughMainFlow` **passed**（45.8s），`tap.log` 末段可见 `showToolbar -> true` 之后 `dismantleUIView`，说明「返回」真点上了 |
+| B31 | 已修，**iOS 编译门通过** | `MoveTargetPicker` 加 `isLoading`，算完候选才判空；空态给 `FREmptyState("没有可移动到的文件夹")` | `tests` run `51257476651`（commit `a4232cb`）macOS job 的 `swift test（Pure + Core）` 与「编译到 iOS 模拟器（只编译）」均 success；`ios-simulator` 也整体编译并装进模拟器跑通了走查 |
+| B32 | 已修，**iOS 编译门通过** | `LibraryView` 在 `fullScreenCover` 后补 `onChange(of: openFile == nil) → store.reload()` | 同上；走查里「打开 PDF → 返回文件库」这一步真实点过，退出后文件库仍在正常渲染 |
 | B34 | 已修，**纯层单测实跑通过** | 新增 `maxNameByteCount = 255`、`fits(_:)`、`truncate(_:)`、`fitBase(_:suffix:reserve:)`，`validateUserInput` 补字节校验并抛 `.tooLongBytes` | 本机 `scripts/test-pure.ps1`：XCTest 94 例 0 失败（新增 4 条：70 个 emoji 判超限、截断保留 `.txt`、增量名不越界、副本序号不越界），Swift Testing 73 例全过 |
-| B36 | 已修，**待 iOS 编译** | `LibraryUndoStore` 提升到 `RootTabView` 的 `@State` + `.environment(undo)`，`DirectoryView` 改 `@Environment(LibraryUndoStore.self)` | UI 层；栈不跨重启（规格认可） |
+| B36 | 已修，**iOS 编译门通过** | `LibraryUndoStore` 提升到 `RootTabView` 的 `@State` + `.environment(undo)`，`DirectoryView` 改 `@Environment(LibraryUndoStore.self)` | 同上；栈不跨重启（规格认可），撤销按钮的跨目录可用性仍靠代码走查，没有自动化用例 |
+
+> 走查脚本本身也修了两处误判（commit `a4232cb`）：设置页比一屏长，回收站入口在可视区外，`isHittable` 会误报不可点，改成先滚动找；回收站的「恢复」是行上的左滑操作，脚本改成 `swipeRight()` 再点「恢复」。
+
 
 ### B31 「移动到」没有候选时永远转圈
 
