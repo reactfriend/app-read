@@ -195,8 +195,10 @@ public struct PDFReaderView: View {
                     .transition(.opacity)
             }
         }
-        // 沉浸阅读：工具条收起时连状态栏一起收，正文真正铺满整屏
-        .statusBarHidden(!showToolbar)
+        // 沉浸阅读：状态栏常收。工具条出现时若状态栏还在，PDF 第一行正文会被
+        // 「11:12」那排图标压住（iOS 走查截图实测），所以这里固定隐藏，
+        // 让顶部只由浮层里的返回/更多胶囊负责。
+        .statusBarHidden(true)
         .sheet(isPresented: $showPanel) {
             ReaderSettingsPanel(settings: binding(fallback: settings))
                 .presentationDetents([.height(340)])

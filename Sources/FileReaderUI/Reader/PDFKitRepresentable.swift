@@ -350,33 +350,38 @@ final class InkHostingPDFView: PDFView {
         super.layoutSubviews()
         // 整屏阅读：PDFView 内部那个 UIScrollView 默认按安全区做 contentInset，
         // 全屏阅读器里就会在正文上方留一条灰带，页面看着「缩小了一圈」。
-        // 这里把安全区补偿清零，并在「整页都装得下」时把文档顶到第一行，
-        // 而不是让 PDFKit 把短页面在可视区里上下居中。用户手动放大后不加干预。
+        // 这里把安全区补偿清零；「整页装得下」时上下留等量灰边、页面居中（对齐 Books 的观感），
+        // 用户手动放大后不加干预。
         var visibleScroll: UIScrollView?
         for case let scroll as UIScrollView in subviews {
             if scroll.contentInsetAdjustmentBehavior != .never {
                 scroll.contentInsetAdjustmentBehavior = .never
             }
-            if scroll.contentInset != .zero {
-                scroll.contentInset = .zero
-            }
             visibleScroll = scroll
             break
         }
         if let scroll = visibleScroll, bounds.height > 0 {
-            let fittingsHeight = scroll.bounds.height - scroll.adjustedContentInset.top - scroll.adjustedContentInset.bottom
-            if scroll.contentSize.height > 0, scroll.contentSize.height < fittingsHeight {
-                let top = -scroll.adjustedContentInset.top
+            let viewportH = scroll.bounds.height
+            let contentH = scroll.contentSize.height
+            if contentH > 0, contentH < viewportH {
+                // 上下各留 (视口 - 页高)/2：页面垂直居中，灰边均匀，工具条浮在灰边上而不是压住正文
+                let pad = (viewportH - contentH) / 2
+                if abs(scroll.contentInset.top - pad) > 0.5 {
+                    scroll.contentInset = UIEdgeInsets(top: pad, left: 0, bottom: pad, right: 0)
+                }
+                let top = -scroll.contentInset.top
                 if abs(scroll.contentOffset.y - top) > 0.5 {
                     scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: top), animated: false)
                 }
                 // PDFKit 在内容比可视区短时会把文档视图整体居中，光改 offset 挪不动；
-                // 这里把文档视图的 y 归零，页面才真正贴住顶部。
+                // 这里把文档视图的 y 归零，让居中完全由上面那份对称 inset 决定。
                 if let doc = documentView, doc.frame.minY > 0.5 {
                     var frame = doc.frame
                     frame.origin.y = 0
                     doc.frame = frame
                 }
+            } else if scroll.contentInset != .zero {
+                scroll.contentInset = .zero
             }
         }
         #if DEBUG
