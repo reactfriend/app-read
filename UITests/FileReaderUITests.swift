@@ -59,7 +59,7 @@ final class FileReaderUITests: XCTestCase {
         shot(app, "03b-阅读器工具条再展开")
         XCTAssertTrue(waitHittable(back), "再点正文工具条应重新展开，「返回」不可点\n\(app.debugDescription)")
 
-        // 2b. 工具条新项：目录 / 搜索 / 书签（需求第 5 条）
+        // 2b. 工具条新项：目录 / 书签（不弹键盘的先做）/ 搜索（需求第 5 条）
         let outline = app.buttons["目录"]
         XCTAssertTrue(waitHittable(outline), "工具条上没有「目录」")
         outline.tap()
@@ -69,6 +69,20 @@ final class FileReaderUITests: XCTestCase {
         )
         shot(app, "03c-目录面板")
         closePanel(app, name: "目录")
+
+        // 书签排在搜索前面：搜索要弹键盘，键盘会盖住底部工具条，后面再点工具条就点不到了
+        let bookmark = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "书签")).firstMatch
+        XCTAssertTrue(waitHittable(bookmark), "工具条上没有「书签」\n\(app.debugDescription)")
+        bookmark.tap()
+        let addBookmark = app.buttons["加书签"]
+        XCTAssertTrue(waitHittable(addBookmark), "书签面板里没有「加书签」\n\(app.debugDescription)")
+        addBookmark.tap()
+        XCTAssertTrue(
+            elementBeginning(with: "第 1 页", in: app).waitForExistence(timeout: 5),
+            "加书签后列表里没有第 1 页"
+        )
+        shot(app, "03e-书签面板")
+        closePanel(app, name: "书签")
 
         let search = app.buttons["搜索"]
         XCTAssertTrue(waitHittable(search), "工具条上没有「搜索」")
@@ -81,20 +95,10 @@ final class FileReaderUITests: XCTestCase {
         let hit = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "第 1 页")).firstMatch
         XCTAssertTrue(hit.waitForExistence(timeout: 10), "搜索没有命中第 1 页\n\(app.debugDescription)")
         shot(app, "03d-搜索命中")
-        closePanel(app, name: "搜索")
-
-        let bookmark = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "书签")).firstMatch
-        XCTAssertTrue(waitHittable(bookmark), "工具条上没有「书签」")
-        bookmark.tap()
-        let addBookmark = app.buttons["加书签"]
-        XCTAssertTrue(waitHittable(addBookmark), "书签面板里没有「加书签」\n\(app.debugDescription)")
-        addBookmark.tap()
-        XCTAssertTrue(
-            elementBeginning(with: "第 1 页", in: app).waitForExistence(timeout: 5),
-            "加书签后列表里没有第 1 页"
-        )
-        shot(app, "03e-书签面板")
-        closePanel(app, name: "书签")
+        // 搜索态下导航栏「完成」被搜索框顶掉，点命中行本身就会跳页并关面板
+        hit.tap()
+        sleep(1)
+        XCTAssertFalse(app.navigationBars["搜索"].exists, "点命中行后搜索面板没关")
 
         back.tap()
 
