@@ -358,6 +358,36 @@
 
 ---
 
+## 修复状态（2026-12-23 晚，10 条 UI 需求 + B38）
+
+CI 证据：`tests` 51329864014 success（macOS `swift test` + Linux 纯逻辑）；`ios-simulator` 51329864053 success，`ui-test.log` 为 `TEST SUCCEEDED`（`testClickThroughMainFlow` passed 91.0s），artifact `17663191340`（`shots/01..06`、`走查录屏.mp4`、`ui-tap.log`、build 日志、unsigned ipa）。
+
+| 需求 | 落点 | 实测证据 |
+|---|---|---|
+| ① 回收站进设置 | `SettingsView` 根页不再有清空入口，`RecycleBinView` 由 sheet 改下钻页 | 走查按「设置 → 回收站」进入并通过 |
+| ② 设置三列下钻 | 回收站 / 文本设置 / 关于，`NavigationLink` + `SettingsEntryRow` | `05-设置.png` |
+| ③ PDF 整屏 + 点页面切换工具条 | `statusBarHidden(true)`、上下对称 inset 让短页居中、`if showToolbar` 按需插入上下工具条 | `03-阅读器.png`；`ui-tap.log` geometry `inset top/bottom=152.56`、`offset=-152.67`、`docFrame.y≈0` |
+| ④ 所有阅读页点击切换工具条 | PDF 同上；EPUB 走中间 44% 透明竖带 | PDF 由走查覆盖；EPUB 由编译门 + 代码路径确认（未点验） |
+| ⑤ 工具栏六项 | AA / 目录 / 搜索 / 画线 / 显示注释 / 书签（PDF） | `03-阅读器.png` + 走查逐项点按 |
+| ⑥ 文件库居中弹窗（新增文件夹 / 新增文件 / 导入） | `FRCenterDialog` + 三个入口；`LibraryStore.createFile` 补 `.txt` | 走查建「走查笔记.txt」并通过 |
+| ⑦ 文件行右滑删除 | `swipeActions(edge: .trailing, allowsFullSwipe: true)` | 走查包含删除/恢复链路 |
+| ⑧ 日期 `yyyy-mm-dd` | `DisplayFormat.date/dateTime` | `02-文件列表.png`（2026-12-23） |
+| ⑨ 回收站只显示「剩余 dd 天」 | 行副标题单行文案 | `06-回收站.png`（剩余 30 天） |
+| ⑩ 回收站批量 | 选择态 + 全选 + 批量恢复 / 彻底删除 | 走查覆盖勾选与恢复 |
+
+### 深挖后新增的两条实测缺陷
+
+- **B38**（见上）：书签面板加/删后列表不刷新。修法为面板自持 `@State pages`。
+- **状态栏压正文**：工具条出现时状态栏还在，PDF 第一行正文被「11:12」那排图标压住。修法：阅读器固定 `statusBarHidden(true)`，顶部只由浮层胶囊负责。
+- 「整页装得下仍贴顶」的观感问题一并改掉：默认是上下等量灰边、页面居中，放大后 `contentInset` 归零。
+
+### 仍未做（明确列出，不当已完成）
+
+- EPUB 工具条只有 返回 / 字号 / 目录 + 进度；搜索、画线、显示注释、书签四项受 Readium 侧能力未接影响。
+- `06-回收站.png` 这张截图走的是 DEBUG 启动参数（`-frRecycleBin`）弹出的 sheet 路线；用户真实路径是设置页下钻，由 XCUITest 验证，截图不能代表路径形态。
+
+---
+
 ## D. 查过、确认不是 bug 的点（避免重复排查）
 
 | 点 | 结论 |
