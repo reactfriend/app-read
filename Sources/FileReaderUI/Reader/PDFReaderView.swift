@@ -117,6 +117,9 @@ public struct PDFReaderView: View {
                 initialPageIndex: initialPageIndex,
                 isInking: isInking,
                 onTap: {
+                    #if DEBUG
+                    TapTrace.log("view.onTap inking=\(isInking) showToolbar=\(showToolbar) selLen=\(selection?.string?.count ?? -1)")
+                    #endif
                     // 手绘模式下不弹工具条：这一下点在捕获层上本来也到不了这里，兜底防误开
                     guard !isInking else { return }
                     // 有「真选区」时不切换工具条：这一次点击属于文本选择，不是唤出工具栏。
@@ -124,6 +127,9 @@ public struct PDFReaderView: View {
                     // （UI 走查实测：第一下收起成功、第二下展不开）。
                     if let text = selection?.string, !text.isEmpty { return }
                     withAnimation(.easeInOut(duration: 0.18)) { showToolbar.toggle() }
+                    #if DEBUG
+                    TapTrace.log("view.onTap -> showToolbar=\(showToolbar)")
+                    #endif
                 },
                 onSelectionChanged: { newSelection, rect in
                     withAnimation(.easeInOut(duration: 0.15)) {

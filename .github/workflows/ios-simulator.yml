@@ -172,6 +172,22 @@ jobs:
           ls -l shots/*.mp4 2>/dev/null || echo "没有生成录屏文件"
           exit "$TEST_EXIT"
 
+      # 取证：截屏看不出「第二下点击有没有进到手势里」。DEBUG 包会把点按轨迹写到
+      # Documents/tap.log，这里直接打印，顺便留进 artifact。
+      - name: 导出点按轨迹（DEBUG 埋点）
+        if: always()
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          DATA=$(xcrun simctl get_app_container "$UDID" "$BUNDLE_ID" data 2>/dev/null || true)
+          echo "===== tap.log ====="
+          if [ -n "$DATA" ] && [ -f "$DATA/Documents/tap.log" ]; then
+            cat "$DATA/Documents/tap.log"
+            cp "$DATA/Documents/tap.log" ui-tap.log
+          else
+            echo "没有 tap.log"
+          fi
+
       # 给「自己想点」准备的产物：Appetize.io 之类云模拟器只要一个 zip 好的 .app，
       # 不需要签名。下载后网页上传即可在浏览器里交互，Windows 也能点。
       - name: 打包可交互的模拟器 App
@@ -218,6 +234,7 @@ jobs:
             build.log
             build-device.log
             ui-test.log
+            ui-tap.log
             simulator-app.zip
             FileReader-unsigned.ipa
           if-no-files-found: warn

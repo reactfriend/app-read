@@ -72,6 +72,9 @@ struct PDFKitRepresentable: UIViewRepresentable {
         context.coordinator.onPageChanged = onPageChanged
         context.coordinator.onInkFinished = onInkFinished
         context.coordinator.setInking(isInking)
+        #if DEBUG
+        TapTrace.log("makeUIView tapCount=\(view.gestureRecognizers?.count ?? 0)")
+        #endif
         // 首次布局会自己发一次 PDFViewPageChanged，当成「用户翻页」会把上次进度冲成第 1 页；
         // 页数由 `PDFReaderView.load` 从 PDFDocument 直接取，这里不主动上报。
         return view
@@ -91,6 +94,9 @@ struct PDFKitRepresentable: UIViewRepresentable {
         context.coordinator.applyClearSelectionIfNeeded(token: clearSelectionToken, in: view)
         context.coordinator.applyInitialPage(initialPageIndex, in: view)
         context.coordinator.applyJumpIfNeeded(jump, in: view)
+        #if DEBUG
+        TapTrace.log("updateUIView inking=\(isInking) clearToken=\(clearSelectionToken) recognizers=\(view.gestureRecognizers?.count ?? 0)")
+        #endif
     }
 
     func makeCoordinator() -> Coordinator {
@@ -105,6 +111,9 @@ struct PDFKitRepresentable: UIViewRepresentable {
 
     /// 视图被回收时注销通知观察者（主线程上下文，可以安全碰 Coordinator）。
     static func dismantleUIView(_ uiView: PDFView, coordinator: Coordinator) {
+        #if DEBUG
+        TapTrace.log("dismantleUIView")
+        #endif
         coordinator.unbind()
     }
 
@@ -205,6 +214,10 @@ struct PDFKitRepresentable: UIViewRepresentable {
         }
 
         @objc func handleTap() {
+            #if DEBUG
+            let selected = pdfView?.currentSelection?.string
+            TapTrace.log("handleTap selectedLen=\(selected == nil ? -1 : selected!.count)")
+            #endif
             // 有「真选区」时不触发工具条开关，避免和划选抢手势。
             // 不能只判 `currentSelection == nil`：单击后 PDFKit 往往留下一个零长度选区，
             // 那样第二下点正文就永远被挡回去（UI 走查实测：收起成功、展不开）。
@@ -222,6 +235,14 @@ struct PDFKitRepresentable: UIViewRepresentable {
             shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
         ) -> Bool {
             true
+        }
+
+        /// 只为取证：这一次点击有没有被系统当成手势的开始。返回 true 不改变行为。
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            #if DEBUG
+            TapTrace.log("shouldBegin other=\(gestureRecognizer.view.map { String(describing: type(of: $0)) } ?? "nil")")
+            #endif
+            return true
         }
 
         private func selectionChanged() {
