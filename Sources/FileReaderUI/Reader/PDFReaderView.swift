@@ -172,13 +172,13 @@ public struct PDFReaderView: View {
                 .transition(.opacity)
             }
 
-            // 工具条默认隐藏，点页面淡入；用浮层而非 safeAreaInset，
-            // 避免隐藏时仍占掉 52pt 正文高度。
-            toolbar(controller: controller, palette: palette)
-                .opacity(showToolbar ? 1 : 0)
-                .offset(y: showToolbar ? 0 : 12)
-                .allowsHitTesting(showToolbar)
-                .animation(.easeInOut(duration: 0.18), value: showToolbar)
+            // 工具条按需插入/移除，而不是「常驻 + 改透明度 + 关命中判定」。
+            // 后者在模拟器实测里有坑：收起再展开时透明度回来了、命中判定没回来，
+            // 界面看着有工具条、点上去没反应（AX 报 hit point {-1,-1}）。
+            if showToolbar {
+                toolbar(controller: controller, palette: palette)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
         }
         .sheet(isPresented: $showPanel) {
             ReaderSettingsPanel(settings: binding(fallback: settings))

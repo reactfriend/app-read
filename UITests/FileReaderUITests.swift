@@ -46,13 +46,17 @@ final class FileReaderUITests: XCTestCase {
 
         let body = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45))
         body.tap()
+        sleep(1)
+        // 先留证据再断言：失败时也有一张图说明当时工具条到底长什么样
+        shot(app, "03-阅读器工具条收起")
         XCTAssertFalse(
             waitHittable(back, timeout: 2),
             "点正文后工具条应收起，「返回」却仍可点\n\(app.debugDescription)"
         )
-        shot(app, "03-阅读器工具条收起")
 
         body.tap()
+        sleep(1)
+        shot(app, "03b-阅读器工具条再展开")
         XCTAssertTrue(waitHittable(back), "再点正文工具条应重新展开，「返回」不可点\n\(app.debugDescription)")
         back.tap()
 
