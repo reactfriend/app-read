@@ -72,38 +72,37 @@ final class FileReaderUITests: XCTestCase {
         // 4. 设置：换深色主题，再换回浅色（后面截图要保持浅色底）
         app.tabBars.buttons["设置"].tap()
         let darkTheme = app.buttons["深色主题"]
-        if waitHittable(darkTheme) {
+        if scrollToHittable(darkTheme, in: app) {
             darkTheme.tap()
             sleep(1)
             shot(app, "05-设置-深色主题")
-            app.buttons["浅色主题"].firstMatch.tap()
+            let lightTheme = app.buttons["浅色主题"].firstMatch
+            if scrollToHittable(lightTheme, in: app) { lightTheme.tap() }
         } else {
             XCTAssertTrue(darkTheme.waitForExistence(timeout: 5), "设置页没找到主题按钮")
         }
 
         // 5. 回收站：恢复那条种子条目，确认列表变空
+        // 设置页比一屏长，回收站入口在下面，得先滑下来——直接判 isHittable 会误报「不可点」
         let trashEntry = app.buttons["回收站"]
-        XCTAssertTrue(waitHittable(trashEntry), "设置页没找到回收站入口")
+        XCTAssertTrue(scrollToHittable(trashEntry, in: app), "设置页没找到回收站入口")
         trashEntry.tap()
 
-        XCTAssertTrue(
-            app.staticTexts["待删除笔记.txt"].firstMatch.waitForExistence(timeout: 10),
-            "回收站里没看到种子条目"
-        )
+        let entryRow = app.staticTexts["待删除笔记.txt"].firstMatch
+        XCTAssertTrue(entryRow.waitForExistence(timeout: 10), "回收站里没看到种子条目")
         shot(app, "06-回收站有条目")
 
-        let restore = app.buttons["恢复"]
-        if waitHittable(restore) {
-            restore.tap()
-            sleep(1)
-            XCTAssertTrue(
-                app.staticTexts["回收站是空的"].firstMatch.waitForExistence(timeout: 5),
-                "点恢复后条目没消失"
-            )
-            shot(app, "07-回收站已恢复")
-        } else {
-            XCTAssertTrue(restore.waitForExistence(timeout: 5), "回收站条目上没有「恢复」按钮")
-        }
+        // 恢复是行上的左滑操作（向右滑出「恢复」），不是行里常驻的按钮
+        entryRow.swipeRight()
+        let restore = app.buttons["恢复"].firstMatch
+        XCTAssertTrue(waitHittable(restore, timeout: 5), "左滑条目后没有「恢复」按钮")
+        restore.tap()
+        sleep(1)
+        XCTAssertTrue(
+            app.staticTexts["回收站是空的"].firstMatch.waitForExistence(timeout: 5),
+            "点恢复后条目没消失"
+        )
+        shot(app, "07-回收站已恢复")
         let close = app.buttons["关闭"].firstMatch
         if close.exists { close.tap() }
 
@@ -124,13 +123,25 @@ final class FileReaderUITests: XCTestCase {
         add(attachment)
     }
 
-    /// 只存在但不可点（比如工具条 opacity 0 时）不算可用，必须真能点到
+    /// 只存在但不可点（比如工具条没展开时）不算可用，必须真能点到
     @MainActor
     private func waitHittable(_ element: XCUIElement, timeout: TimeInterval = 8) -> Bool {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
             if element.exists, element.isHittable { return true }
             usleep(200_000)
+        }
+        return false
+    }
+
+    /// 列表比一屏长时，元素会「存在但不可点」（在可视区外）。
+    /// 先看当前是否可点，不行就往下滑着找，最多滑 4 屏。
+    @MainActor
+    private func scrollToHittable(_ element: XCUIElement, in app: XCUIApplication, attempts: Int = 4) -> Bool {
+        if waitHittable(element, timeout: 3) { return true }
+        for _ in 0..<attempts {
+            app.swipeUp()
+            if waitHittable(element, timeout: 3) { return true }
         }
         return false
     }
