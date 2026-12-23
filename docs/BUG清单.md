@@ -287,6 +287,17 @@
 - 后果：一个半年前就不再改动的文件，重建后立刻被判超过 30 天 → 启动时 `purgeExpired` 真删。清单损坏是小概率，但后果是永久删除。
 - 修法：重建的条目 `deletedAt` 统一取 `Date()`（从今天开始重新计时），并在提示里说明「回收站索引已重建，保留期从今天重新计算」。
 
+### 修复状态（2026-12-23 下午，B31 → B32 → B34 → B36 → B37）
+
+| 条目 | 状态 | 改了什么 | 验证到哪一步 |
+|---|---|---|---|
+| B37 | 已修，**iOS 截图实测通过** | `RootTabView` 的 `.environment(inbox/settings/undo)` 挪到修饰链最外层；阅读器 `showToolbar` 初值改 `true` | run `51225925192`（commit `912c75e`）第 7 步重拍：`03-阅读器.png` 是真阅读页（底部工具条 5 个按钮）、`06-回收站.png` 是真回收站面板（`待删除笔记.txt · 剩余 30 天`），不再是 iOS 桌面 |
+| — | 过程记录（工具条点不开） | 同一轮 UI 走查暴露：默认展开 ✓、点正文收起 ✓、第二下展不开 ✗。失败时打印的无障碍树里文件库窗口与阅读器工具条并存、按钮 `{{8,792}}` 不可点 → 不是被 dismiss，是 `showToolbar` 仍为 false。根因是两处守卫只判「选区 == nil」，而单击后 PDFKit 会留一个零长度选区 | 修法见下一条；`f5ac7ec` 起两处都改成「string 非空才算划选」 |
+| B31 | 已修，**待 iOS 编译** | `MoveTargetPicker` 加 `isLoading`，算完候选才判空；空态给 `FREmptyState("没有可移动到的文件夹")` | UI 层，本机无 iOS 工具链；等 `ios-simulator` 编译门 |
+| B32 | 已修，**待 iOS 编译** | `LibraryView` 在 `fullScreenCover` 后补 `onChange(of: openFile == nil) → store.reload()` | 同上 |
+| B34 | 已修，**纯层单测实跑通过** | 新增 `maxNameByteCount = 255`、`fits(_:)`、`truncate(_:)`、`fitBase(_:suffix:reserve:)`，`validateUserInput` 补字节校验并抛 `.tooLongBytes` | 本机 `scripts/test-pure.ps1`：XCTest 94 例 0 失败（新增 4 条：70 个 emoji 判超限、截断保留 `.txt`、增量名不越界、副本序号不越界），Swift Testing 73 例全过 |
+| B36 | 已修，**待 iOS 编译** | `LibraryUndoStore` 提升到 `RootTabView` 的 `@State` + `.environment(undo)`，`DirectoryView` 改 `@Environment(LibraryUndoStore.self)` | UI 层；栈不跨重启（规格认可） |
+
 ### B31 「移动到」没有候选时永远转圈
 
 - 位置：`MoveTargetPicker.swift:73` `if nodes.isEmpty { FRLoadingView() }`
