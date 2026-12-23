@@ -348,6 +348,14 @@
 - 修法：两个注入挪到整条修饰链最外层。同一处顺带定下纪律：**任何 `.environment()` 都要写在所有 presentation 修饰器之后**。
 - 附带改动：阅读器 `showToolbar` 初值改为 `true`。原先默认隐藏、唯一唤出方式是「点正文」，而 fullScreenCover 里既无系统导航栏也无侧滑返回，一旦这一下没识别到，用户就被困在阅读器里。现在进阅读器即可见「返回」，点正文切换显隐。
 
+### B38 书签面板里「加书签」，列表不刷新
+
+- 位置：`PDFReaderView.swift` 的 `.sheet(isPresented: $showBookmarks)` → `BookmarkPanel(pages: bookmarks.pages(for: bookmarkKey), ...)`
+- 事实：`BookmarkStore` 是普通类、不是 `ObservableObject`，sheet 内容只在弹出那一刻求值一次。在面板里点「加书签」，`BookmarkStore` 的 JSON 已经写进去了，但面板不重算 `pages`，列表一直是空的 ——用户看到的是「点了没反应」。
+- 为什么单测抓不到：`BookmarkStoreTests` 只验存储层（`pages(for:)` / `toggle` 返回值），全部通过；这是纯视图刷新问题。
+- 修法：面板自持 `@State private var pages`，`init` 从入参取初值；`onToggleCurrent` 签名改成 `() -> [Int]`，父层落盘后把最新列表回传，面板赋值刷新；左滑删除同步本地列表。
+- 验证：`UITests` 断言改为两级 —— 先断言按钮翻成「移除当前页」，再断言列表出现「第 1 页」。
+
 ---
 
 ## D. 查过、确认不是 bug 的点（避免重复排查）
