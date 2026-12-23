@@ -38,14 +38,22 @@ final class FileReaderUITests: XCTestCase {
         }
         pdf.tap()
 
-        // 2. 阅读页：先点一下正文唤出工具条，再点返回。
-        //    这一步同时验证「点页面能唤出工具条」这个真实交互。
+        // 2. 阅读页：工具条默认展开（一进来就能退出），点正文收起、再点展开。
         sleep(4) // 等 PDF 首屏渲染，太早点在白页上
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()
-
         let back = app.buttons["返回"]
-        XCTAssertTrue(waitHittable(back), "点正文后工具条没出来，「返回」不可点")
-        shot(app, "03-阅读器工具条")
+        XCTAssertTrue(waitHittable(back), "打开阅读器后工具条应默认展开，「返回」却不可点\n\(app.debugDescription)")
+        shot(app, "02-阅读器工具条展开")
+
+        let body = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45))
+        body.tap()
+        XCTAssertFalse(
+            waitHittable(back, timeout: 2),
+            "点正文后工具条应收起，「返回」却仍可点\n\(app.debugDescription)"
+        )
+        shot(app, "03-阅读器工具条收起")
+
+        body.tap()
+        XCTAssertTrue(waitHittable(back), "再点正文工具条应重新展开，「返回」不可点\n\(app.debugDescription)")
         back.tap()
 
         // 3. 回到列表 → 最近阅读

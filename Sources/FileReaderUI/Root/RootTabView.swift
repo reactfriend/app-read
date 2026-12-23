@@ -53,8 +53,6 @@ public struct RootTabView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .environment(inbox)
-        .environment(settings)
         .task { launch() }
         // 截图专用入口（ScreenshotLaunch 内部只在 DEBUG 放行，Release 里永远为 nil）
         .fullScreenCover(item: $screenshotFile) { file in
@@ -74,6 +72,12 @@ public struct RootTabView: View {
                 purgeExpiredTrash(TrashStore(rootURL: documentsURL))
             }
         }
+        // B37：这两个注入必须挂在整条修饰链的最外层（放在 `.fullScreenCover` / `.sheet` 之后）。
+        // 写在前面时，弹层内容是「presentation 修饰器」创建的兄弟子树，拿不到本层注入的值，
+        // 于是 `.fullScreenCover` 里的阅读器、`.sheet` 里的回收站读 `@Environment(SettingsStore.self)`
+        // 直接 crash（表现为一进这两屏就回桌面）。Tab 内的页面在 Group 之下，所以一直没暴露。
+        .environment(inbox)
+        .environment(settings)
     }
 
     private var documentsURL: URL {

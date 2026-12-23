@@ -7,7 +7,7 @@ import FileReaderCore
 
 /// PDF 阅读器（文档 §6）：PDFKit 正文 + 划选批注工具条 + 批注列表 + 显隐开关 + 写回保存。
 ///
-/// 工具栏默认隐藏、点页面唤出；批注相关全部走 `PDFAnnotationController`，视图不直接改 `PDFAnnotation`。
+/// 工具栏进阅读器就展开，点页面切换显隐；批注相关全部走 `PDFAnnotationController`，视图不直接改 `PDFAnnotation`。
 /// 旁挂记录（最近阅读、待同步标记）统一走 `ReaderSessionStore`。
 public struct PDFReaderView: View {
 
@@ -24,7 +24,9 @@ public struct PDFReaderView: View {
     @State private var settings: ReaderSettings?
     @State private var brightness = BrightnessController()
 
-    @State private var showToolbar = ScreenshotLaunch.showsReaderChrome
+    /// 工具条初始可见：一进来就有「返回」，避免点页面唤不出工具条时用户被困在阅读器里。
+    /// 想沉浸阅读点一下正文就收起，再点一下展开。（`-frShowChrome` 因此变成冗余开关，保留不影响行为。）
+    @State private var showToolbar = true
     @State private var showPanel = false
     @State private var showExitChoice = false
     @State private var showAnnotationList = false
