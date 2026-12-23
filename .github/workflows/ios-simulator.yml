@@ -141,7 +141,7 @@ jobs:
           ls -l shots
 
       - name: UI 点击走查（真实点击 + 录屏）
-        continue-on-error: true
+        # 不加 continue-on-error：测试挂了这一步就要挂，否则「job 绿了」不代表点击走查真通过
         run: |
           set -uo pipefail
           # 整段测试都在录屏：用户能直接看到它自己点按钮、页面怎么反应，
@@ -246,3 +246,4 @@ jobs:
           echo "===== 编译/运行错误摘要 ====="
           grep -nE "error:|BUILD FAILED|The following build commands failed" build.log | head -40 || \
             echo "build.log 里没有 error:，检查上面步骤的输出"
+
