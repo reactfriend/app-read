@@ -339,6 +339,33 @@ public final class LibraryStore: @unchecked Sendable {
         return Item(id: url, name: name, isDirectory: true, modifiedAt: Date(), byteSize: 0)
     }
 
+    // MARK: - 新建文件（需求：文件库「新增」里要能自建文件）
+
+    /// 建一个空文本文件。没有扩展名时补 `.txt`——空文件没有扩展名时系统不给任何打开方式，
+    /// 用户建完点开只会看到「暂不支持」，等于建了个死文件。
+    @discardableResult
+    public func createFile(named rawName: String) throws -> Item {
+        if isRootDirectory,
+           let violation = ImportLimits.validateRootItems(existing: countedRootItems, adding: 1) {
+            throw violation
+        }
+        var candidate = try FileNaming.validateUserInput(rawName)
+        if (candidate as NSString).pathExtension.isEmpty {
+            candidate += ".txt"
+        }
+        let name = candidate
+        let siblings = items.map(\.name)
+        guard !siblings.contains(where: { $0.compare(name, options: .caseInsensitive) == .orderedSame }) else {
+            throw FileNamingError.nameConflict(name)
+        }
+        let url = directoryURL.appendingPathComponent(name, isDirectory: false)
+        guard fileManager.createFile(atPath: url.path, contents: Data()) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        reload()
+        return Item(id: url, name: name, isDirectory: false, modifiedAt: Date(), byteSize: 0)
+    }
+
     // MARK: - 重命名 / 移动 / 复制
 
     @discardableResult

@@ -38,6 +38,11 @@ struct PDFKitRepresentable: UIViewRepresentable {
         view.autoScales = true
         view.displayDirection = .vertical
         view.backgroundColor = background
+        // 整屏阅读：连续滚动模式下页面之间默认留一圈 pageBreakMargins，
+        // 12pt 的缝叠在 390pt 宽的屏上会显得「一页一张纸、上下都是灰」，
+        // 去掉缝隙并关掉分页阴影，正文才真正铺满。
+        view.pageBreakMargins = .zero
+        view.displaysPageBreaks = false
         mode.apply(to: view)
 
         // 续读：文档刚装上时 PDFView 的布局还没跑，先布局再跳页，否则 go(to:) 会被首次布局覆盖回第 1 页

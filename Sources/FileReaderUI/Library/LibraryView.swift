@@ -35,8 +35,12 @@ struct DirectoryView: View {
     @Environment(LibraryUndoStore.self) private var undo
 
     @State private var isImporting = false
+    /// 居中「新增」弹窗（需求：新增文件夹 / 新增文件 / 导入三选一）
+    @State private var showAddDialog = false
     @State private var showNewFolder = false
     @State private var newFolderName = ""
+    @State private var showNewFile = false
+    @State private var newFileName = ""
     @State private var openFile: LibraryStore.Item?
     @State private var alertMessage: String?
     /// 非阻塞提示：删除、复制、改名这些「做完就算」的反馈不弹窗
@@ -141,7 +145,10 @@ struct DirectoryView: View {
     /// 导入与解压进度：页面中部那块遮罩
     @ViewBuilder
     private var overlayContent: some View {
-        if store.isImporting {
+        if showAddDialog {
+            addDialog
+                .transition(.opacity)
+        } else if store.isImporting {
             ProgressView("正在导入…")
                 .padding(.horizontal, 20)
                 .padding(.vertical, 16)
@@ -164,6 +171,41 @@ struct DirectoryView: View {
                 .regularMaterial,
                 in: RoundedRectangle(cornerRadius: 16, style: .continuous)
             )
+        }
+    }
+
+    // MARK: - 新建弹窗（居中的三选一）
+
+    private var addDialog: some View {
+        FRCenterDialog(title: "新增", onDismiss: { showAddDialog = false }) {
+            FRCenterDialogRow(
+                icon: "folder.badge.plus",
+                title: "新增文件夹",
+                subtitle: "建好后点文件夹进入，往里放文件"
+            ) {
+                showAddDialog = false
+                newFolderName = ""
+                showNewFolder = true
+            }
+            Divider().padding(.leading, Tokens.Spacing.l + Tokens.iconColumn + Tokens.Spacing.m)
+            FRCenterDialogRow(
+                icon: "doc.badge.plus",
+                title: "新增文件",
+                subtitle: "建一个空文本文件，建好可以改名、编辑内容"
+            ) {
+                showAddDialog = false
+                newFileName = ""
+                showNewFile = true
+            }
+            Divider().padding(.leading, Tokens.Spacing.l + Tokens.iconColumn + Tokens.Spacing.m)
+            FRCenterDialogRow(
+                icon: "square.and.arrow.down",
+                title: "导入",
+                subtitle: "从「文件」、iCloud 或其他 App 导入 PDF、Office、电子书"
+            ) {
+                showAddDialog = false
+                isImporting = true
+            }
         }
     }
 
@@ -204,16 +246,15 @@ struct DirectoryView: View {
                 sortMenu
             }
             ToolbarItem(placement: .primaryAction) {
-                Menu {
-                    Button("导入文件", systemImage: "square.and.arrow.down") { isImporting = true }
-                    Button("新建文件夹", systemImage: "folder.badge.plus") { showNewFolder = true }
+                Button {
+                    showAddDialog = true
                 } label: {
                     Image(systemName: "plus")
                         .font(Tokens.textStyle(.body, weight: .semibold))
                         .frame(width: Tokens.minHitTarget, height: Tokens.minHitTarget)
                         .contentShape(Rectangle())
                 }
-                .accessibilityLabel("导入或新建文件夹")
+                .accessibilityLabel("新增")
             }
         }
     }
@@ -306,6 +347,13 @@ struct DirectoryView: View {
             } message: {
                 Text("同层不能重名，最多 80 个字符")
             }
+            .alert("新建文件", isPresented: $showNewFile) {
+                TextField("文件名，例如 读书笔记.txt", text: $newFileName)
+                Button("取消", role: .cancel) { newFileName = "" }
+                Button("创建") { createNewFile() }
+            } message: {
+                Text("不写扩展名时按 .txt 建；建好可以长按改名或用「编辑」写内容")
+            }
             .alert("提示", isPresented: Binding(
                 get: { alertMessage != nil },
                 set: { if !$0 { alertMessage = nil } }
@@ -394,6 +442,21 @@ struct DirectoryView: View {
         newFolderName = ""
     }
 
+    // MARK: - 新建文件
+
+    /// 建空文件：名称非法（重名、超长、含 `/`）时同样走提示弹窗，不静默失败。
+    private func createNewFile() {
+        do {
+            let created = try store.createFile(named: newFileName)
+            recordCreateUndo(created)
+        } catch let error as FileNamingError {
+            alertMessage = error.message
+        } catch {
+            alertMessage = error.localizedDescription
+        }
+        newFileName = ""
+    }
+
     // MARK: - 导入冲突
 
     private var conflictMessage: String {
@@ -461,7 +524,9 @@ struct DirectoryView: View {
                         .buttonStyle(.plain)
                         .accessibilityHint("打开阅读")
                         .contextMenu { fileMenu(file) }
-                        .swipeActions(edge: .trailing) {
+                        // 需求：文件行「从右向左滑动出现删除」。`edge: .trailing` 就是左滑，
+                        // 开整行滑到底直接删，手不用停在按钮上；误删还有撤销栈兜底。
+                        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                             Button("删除", role: .destructive) {
                                 moveToRecycleBin(file)
                             }
@@ -1159,18 +1224,20 @@ struct DirectoryView: View {
 
     // MARK: - 撤销
 
-    /// 新建文件夹的撤销 = 把这个空文件夹移进回收站（仍走 30 天保留，不直接物理删）。
-    private func recordCreateUndo(_ folder: LibraryStore.Item) {
+    /// 新建（文件夹 / 文件）的撤销 = 把它移进回收站（仍走 30 天保留，不直接物理删）。
+    private func recordCreateUndo(_ created: LibraryStore.Item) {
         let rootURL = store.rootURL
-        let path = PathRelation.relativePath(of: folder.url, in: rootURL)
-        let name = folder.name
-        undo.record("新建文件夹「\(name)」") {
+        let path = PathRelation.relativePath(of: created.url, in: rootURL)
+        let name = created.name
+        let isDirectory = created.isDirectory
+        let noun = isDirectory ? "文件夹" : "文件"
+        undo.record("新建\(noun)「\(name)」") {
             _ = try TrashStore(rootURL: rootURL).moveToTrash(
-                at: folder.url,
-                isDirectory: true,
+                at: created.url,
+                isDirectory: isDirectory,
                 relativePath: path
             )
-            return "已撤销新建文件夹「\(name)」"
+            return "已撤销新建\(noun)「\(name)」"
         }
     }
 

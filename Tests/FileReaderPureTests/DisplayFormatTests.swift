@@ -26,7 +26,7 @@ final class DisplayFormatTests: XCTestCase {
         XCTAssertEqual(DisplayFormat.byteSize(-1), "0.0 KB")
     }
 
-    func testDateUsesDayMonthYear() {
+    func testDateUsesYearMonthDayWithoutTime() {
         var components = DateComponents()
         components.year = 2026
         components.month = 12
@@ -36,8 +36,9 @@ final class DisplayFormatTests: XCTestCase {
         let calendar = Calendar(identifier: .gregorian)
         guard let date = calendar.date(from: components) else { return XCTFail("构造日期失败") }
 
-        XCTAssertEqual(DisplayFormat.date(date), "22/12/2026")
-        XCTAssertEqual(DisplayFormat.dateTime(date), "22/12/2026 17:05")
+        XCTAssertEqual(DisplayFormat.date(date), "2026-12-22")
+        // 需求：日期不要精确到时分秒，`dateTime` 与 `date` 同口径
+        XCTAssertEqual(DisplayFormat.dateTime(date), "2026-12-22")
     }
 
     func testRelativeSpeaksChineseWithinAWeek() {

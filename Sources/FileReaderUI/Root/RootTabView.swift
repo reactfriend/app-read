@@ -62,8 +62,12 @@ public struct RootTabView: View {
             ReaderView(fileURL: file.url)
         }
         .sheet(isPresented: $showTrashForScreenshot) {
-            RecycleBinView()
-                .presentationDetents([.medium, .large])
+            // 回收站已改成「设置 → 下钻」的子页，脱离 NavigationStack 就没有标题与工具栏；
+            // 截图入口直接弹这一层，所以自己补一个栈
+            NavigationStack {
+                RecycleBinView()
+            }
+            .presentationDetents([.medium, .large])
         }
         // 文档 §5 收件箱：其他 App「用 FileReader 打开」送进来的文件先进收件箱
         .onOpenURL { url in

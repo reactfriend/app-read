@@ -5,11 +5,13 @@ import FileReaderCore
 import FileReaderPure
 import FileReaderUI
 
-/// EPUB 阅读页（文档 §9）：Readium 正文 + 顶栏（返回 / 标题 / 进度 / 目录 / 设置）。
+/// EPUB 阅读页（文档 §9 + 需求：与 PDF 一致的沉浸阅读）。
 ///
-/// 与 PDF 阅读器共用同一套「文件级设置 + 最近阅读 + 亮度」模型，区别只有渲染引擎。
-/// 顶栏常驻：EPUB 里的点击要么翻页要么命中链接，没有可靠的手势空档来唤出工具条，
-/// 与其做一层会抢手势的透明覆盖，不如把最少几条操作固定在上面。
+/// Readium 正文 + **底部**工具条（返回 / 字号 / 目录）+ 顶部进度条。
+/// 工具条默认展开，点正文收起、再点展开；收起时连状态栏一起收，正文铺满整屏。
+///
+/// 为什么点击区放在中间一条竖带：Readium 的翻页点击在左右两侧，覆盖全屏会抢掉翻页；
+/// 中间这条既能让「点页面」有反应，又不影响两侧翻页。
 public struct EpubReaderView: View {
 
     public let fileURL: URL
@@ -25,6 +27,8 @@ public struct EpubReaderView: View {
 
     @State private var showSettings = false
     @State private var showTOC = false
+    /// 工具条默认展开：一进来就有「返回」，避免点不中页面时被困在阅读器里
+    @State private var showToolbar = true
     @State private var notice: String?
 
     public init(fileURL: URL) {
@@ -54,13 +58,18 @@ public struct EpubReaderView: View {
                             notice = message
                         }
                     )
-                    .ignoresSafeArea(edges: .bottom)
+                    .ignoresSafeArea()
                 }
             }
         }
-        .safeAreaInset(edge: .top, spacing: 0) {
-            if model.phase == .ready { topBar }
+        .overlay { tapZone }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if model.phase == .ready, showToolbar {
+                bottomBar
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
         }
+        .statusBarHidden(!showToolbar)
         .overlay(alignment: .bottom) {
             if let notice {
                 Text(notice)
@@ -97,58 +106,77 @@ public struct EpubReaderView: View {
         }
     }
 
-    // MARK: - 顶栏
+    // MARK: - 点击切换工具条
 
-    private var topBar: some View {
-        HStack(spacing: 12) {
-            Button {
-                dismiss()
-            } label: {
-                Image(systemName: "chevron.left")
-                    .font(.body.weight(.semibold))
-                    .frame(width: 44, height: 44)
+    /// 中间 44% 宽的竖带：点一下切换工具条。两侧留给 Readium 翻页。
+    @ViewBuilder
+    private var tapZone: some View {
+        if model.phase == .ready {
+            GeometryReader { proxy in
+                Color.clear
                     .contentShape(Rectangle())
+                    .frame(width: proxy.size.width * 0.44)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+                    .onTapGesture {
+                        withAnimation(.easeInOut(duration: 0.18)) {
+                            showToolbar.toggle()
+                        }
+                    }
+                    .accessibilityLabel("显示或隐藏工具条")
+                    .accessibilityAddTraits(.isButton)
             }
-            .accessibilityLabel("返回")
+        }
+    }
 
-            VStack(alignment: .leading, spacing: 2) {
-                Text(model.title.isEmpty ? fileURL.lastPathComponent : model.title)
-                    .font(.subheadline.weight(.semibold))
-                    .lineLimit(1)
+    // MARK: - 底部工具条
+
+    private var bottomBar: some View {
+        VStack(spacing: 0) {
+            // 进度：流式排版的页码没有意义，用百分比 + 细进度条
+            VStack(spacing: Tokens.Spacing.xxs) {
+                ProgressView(value: min(max(model.progression, 0), 1))
+                    .tint(Tokens.UI.tint)
                 Text("已读 \(Int((model.progression * 100).rounded()))%")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .font(Tokens.textStyle(.caption2))
+                    .foregroundStyle(Tokens.UI.secondaryLabel)
                     .monospacedDigit()
             }
+            .padding(.horizontal, Tokens.Spacing.l)
+            .padding(.top, Tokens.Spacing.s)
 
-            Spacer(minLength: 0)
-
-            Button {
-                showTOC = true
-            } label: {
-                Image(systemName: "list.bullet")
-                    .font(.body)
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
+            HStack(spacing: Tokens.Spacing.xxs) {
+                chromeButton("返回", systemImage: "chevron.left") { dismiss() }
+                chromeButton("字号大小", systemImage: "textformat.size") { showSettings = true }
+                chromeButton("目录", systemImage: "list.bullet") { showTOC = true }
+                    .disabled(model.toc.isEmpty)
+                Spacer(minLength: 0)
+                Text(model.title.isEmpty ? fileURL.lastPathComponent : model.title)
+                    .font(Tokens.textStyle(.caption))
+                    .foregroundStyle(Tokens.UI.secondaryLabel)
+                    .lineLimit(1)
             }
-            .accessibilityLabel("目录")
-            .disabled(model.toc.isEmpty)
+            .padding(.horizontal, Tokens.Spacing.s)
+            .frame(height: Tokens.toolbarHeight)
+        }
+        .frame(maxWidth: .infinity)
+        .background(.regularMaterial)
+        .overlay(alignment: .top) { Divider() }
+    }
 
-            Button {
-                showSettings = true
-            } label: {
-                Image(systemName: "textformat.size")
-                    .font(.body)
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
-            }
-            .accessibilityLabel("显示设置")
+    private func chromeButton(
+        _ label: String,
+        systemImage: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .font(Tokens.textStyle(.body))
+                .foregroundStyle(Tokens.UI.label)
+                .frame(width: Tokens.minHitTarget, height: Tokens.minHitTarget)
+                .contentShape(Rectangle())
         }
-        .padding(.horizontal, 8)
-        .background(.bar)
-        .overlay(alignment: .bottom) {
-            Divider()
-        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
     }
 
     private var tocSheet: some View {

@@ -5,8 +5,7 @@ import Foundation
 /// 定这两个格式的理由：列表、信息面板、回收站、最近阅读都在显示同一类值，
 /// 各写一套就会出现「列表 22/12/2026、信息面板 2026年12月22日」这种不一致。
 ///
-/// - 日期：`dd/MM/yyyy`，带时间时 `dd/MM/yyyy HH:mm`。不跟系统语言的年月日顺序走，
-///   因为界面上中文和英文混排时，顺序一变用户就要重新找位。
+/// - 日期：`yyyy-MM-dd`，处处一致、只到天，不显示时分秒（需求：日期不要精确到时分秒）。
 /// - 体积：只用 `KB` / `MB` / `G` 三个单位（1024 进制，与「文件」显示一致），
 ///   个位数保留一位小数（`1.2 MB`），两位数以上取整（`12 MB`），避免 `1.0 KB` 这类噪声。
 public enum DisplayFormat {
@@ -14,11 +13,13 @@ public enum DisplayFormat {
     // MARK: - 日期
 
     public static func date(_ date: Date) -> String {
-        formatter("dd/MM/yyyy").string(from: date)
+        formatter("yyyy-MM-dd").string(from: date)
     }
 
+    /// 历史调用点还在用 `dateTime` 这个名字；口径已统一成「只到天」，
+    /// 保留入口是为了不再扩散一遍改名（调用方语义上仍是「某个时间点的日期」）。
     public static func dateTime(_ date: Date) -> String {
-        formatter("dd/MM/yyyy HH:mm").string(from: date)
+        self.date(date)
     }
 
     /// 每次新建：`DateFormatter` 不是 `Sendable`，挂在全局常量上会在 Swift 6 并发检查里报错。

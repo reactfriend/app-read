@@ -52,6 +52,13 @@ public struct PDFReaderView: View {
     @State private var lockedDocument: PDFDocument?
     @State private var showPasswordPrompt = false
 
+    // 工具条三件套（需求：目录 / 搜索 / 书签）
+    @State private var showOutline = false
+    @State private var showSearch = false
+    @State private var showBookmarks = false
+    /// 书签按「库内相对路径」存，改名/移动后仍在（`BookmarkStore` 自己处理搬键）
+    @State private var bookmarks = BookmarkStore(indexURL: BookmarkStore.defaultIndexURL())
+
     // 划选态：选区 + 选区在 PDFView 视图坐标里的矩形（用来定位浮动工具条）
     @State private var selection: PDFSelection?
     @State private var selectionRect: CGRect = .zero
@@ -180,6 +187,16 @@ public struct PDFReaderView: View {
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
+        // 顶部只留「返回 / 保存 / 更多」：底部那条已经被字号、目录、搜索、画线、注释、书签占满，
+        // 返回再挤进去每个按钮就只剩 36pt，达不到 44pt 命中区
+        .overlay(alignment: .top) {
+            if showToolbar {
+                topChrome(controller: controller, palette: palette)
+                    .transition(.opacity)
+            }
+        }
+        // 沉浸阅读：工具条收起时连状态栏一起收，正文真正铺满整屏
+        .statusBarHidden(!showToolbar)
         .sheet(isPresented: $showPanel) {
             ReaderSettingsPanel(settings: binding(fallback: settings))
                 .presentationDetents([.height(340)])
@@ -209,6 +226,30 @@ public struct PDFReaderView: View {
                 }
             )
             .presentationDetents([.large])
+        }
+        .sheet(isPresented: $showOutline) {
+            PDFOutlinePanel(document: document) { index in
+                jumpTo(page: index)
+            }
+        }
+        .sheet(isPresented: $showSearch) {
+            PDFSearchPanel(document: document) { selection in
+                guard let page = selection.pages.first else { return }
+                let pageIndex = document.index(for: page)
+                jump = PDFJump(
+                    pageIndex: pageIndex,
+                    bounds: selection.bounds(for: page)
+                )
+            }
+        }
+        .sheet(isPresented: $showBookmarks) {
+            BookmarkPanel(
+                pages: bookmarks.pages(for: bookmarkKey),
+                currentPage: currentPageIndex,
+                onJump: { page in jumpTo(page: page) },
+                onRemove: { page in bookmarks.remove(page: page, for: bookmarkKey) },
+                onToggleCurrent: { toggleBookmarkCurrentPage() }
+            )
         }
         .alert("添加评论", isPresented: Binding(
             get: { commentTarget != nil },
@@ -259,8 +300,11 @@ public struct PDFReaderView: View {
         return "\(detail)。离开后未保存的批注修改不会保留"
     }
 
-    // MARK: - 主工具栏
-
+    // MARK: - 底部工具条（需求第 5 条）
+    //
+    // 固定 6 项：字号大小 / 目录 / 搜索 / 画线 / 显示注释（仅 PDF）/ 书签。
+    // 返回、保存、批注列表、手写签名挪到顶部——底部再来 4 个按钮就只剩 6 个能放下，
+    // 而 44pt 是 HIG 的命中区下限，不能再压。
     @ViewBuilder
     private func toolbar(
         controller: PDFAnnotationController,
@@ -269,26 +313,98 @@ public struct PDFReaderView: View {
         // 批注显隐由 UIKit 侧开关，SwiftUI 靠读一次 revision 重算图标
         let annotationsVisible = controller.isAnnotationDisplayEnabled
         let _ = chromeRevision
-        HStack(spacing: 8) {
+        let marked = bookmarks.isBookmarked(page: currentPageIndex, for: bookmarkKey)
 
-            toolbarButton("返回", systemImage: "chevron.left") {
-                if controller.hasUnsavedChanges { showExitChoice = true } else { dismiss() }
-            }
-
-            toolbarButton("显示设置", systemImage: "textformat.size") {
+        HStack(spacing: Tokens.Spacing.xxs) {
+            toolbarButton("字号大小", systemImage: "textformat.size") {
                 showPanel = true
             }
 
-            toolbarButton("批注列表", systemImage: "list.bullet.rectangle") {
-                showAnnotationList = true
+            toolbarButton("目录", systemImage: "list.bullet.indent") {
+                showOutline = true
             }
 
-            // 手绘 / 签名收进菜单：工具条已有 5 个按钮，再平铺会挤掉保存
+            toolbarButton("搜索", systemImage: "magnifyingglass") {
+                showSearch = true
+            }
+
+            toolbarButton(
+                isInking ? "结束画线" : "画线",
+                systemImage: isInking ? "pencil.tip.crop.circle.fill" : "pencil.tip.crop.circle"
+            ) {
+                toggleInking()
+            }
+
+            toolbarButton(
+                annotationsVisible ? "隐藏注释" : "显示注释",
+                systemImage: annotationsVisible ? "eye.slash" : "eye"
+            ) {
+                controller.setAnnotationsHidden(annotationsVisible)
+                chromeRevision += 1
+            }
+
+            toolbarButton(
+                marked ? "书签（当前页已加）" : "书签",
+                systemImage: marked ? "bookmark.fill" : "bookmark"
+            ) {
+                // 书签按钮打开面板：面板里既能跳、也能加/删当前页，比「点一下就静默加」可发现
+                showBookmarks = true
+            }
+
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, Tokens.Spacing.s)
+        .frame(height: Tokens.toolbarHeight)
+        .frame(maxWidth: .infinity)
+        .foregroundStyle(palette.label)
+        .background(.regularMaterial)
+        .overlay(alignment: .top) {
+            Divider()
+        }
+        .transition(.move(edge: .bottom).combined(with: .opacity))
+    }
+
+    /// 顶部：返回（左）+ 保存 / 更多（右）。返回必须在，否则 fullScreenCover 里没有侧滑返回，用户会被困住。
+    private func topChrome(
+        controller: PDFAnnotationController,
+        palette: Tokens.Palette
+    ) -> some View {
+        HStack(spacing: Tokens.Spacing.s) {
+            Button {
+                requestExit(controller: controller)
+            } label: {
+                Image(systemName: "chevron.left")
+                    .font(Tokens.textStyle(.body, weight: .semibold))
+                    .foregroundStyle(palette.label)
+                    .frame(width: Tokens.minHitTarget, height: Tokens.minHitTarget)
+                    .background(.regularMaterial, in: Circle())
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("返回")
+
+            Spacer(minLength: 0)
+
+            if controller.hasUnsavedChanges {
+                Button {
+                    save(controller)
+                } label: {
+                    Image(systemName: "square.and.arrow.down")
+                        .font(Tokens.textStyle(.body))
+                        .foregroundStyle(palette.label)
+                        .frame(width: Tokens.minHitTarget, height: Tokens.minHitTarget)
+                        .background(.regularMaterial, in: Circle())
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("保存批注")
+            }
+
             Menu {
                 Button {
-                    toggleInking()
+                    showAnnotationList = true
                 } label: {
-                    Label(isInking ? "结束手绘" : "手绘", systemImage: isInking ? "checkmark.circle" : "pencil.tip")
+                    Label("批注列表", systemImage: "list.bullet.rectangle")
                 }
                 Button {
                     isInking = false
@@ -298,38 +414,17 @@ public struct PDFReaderView: View {
                     Label("手写签名", systemImage: "signature")
                 }
             } label: {
-                Image(systemName: isInking ? "pencil.tip.crop.circle.fill" : "pencil.tip.crop.circle")
-                    .font(Tokens.textStyle(.body))
+                Image(systemName: "ellipsis")
+                    .font(Tokens.textStyle(.body, weight: .semibold))
+                    .foregroundStyle(palette.label)
                     .frame(width: Tokens.minHitTarget, height: Tokens.minHitTarget)
-                    .contentShape(Rectangle())
+                    .background(.regularMaterial, in: Circle())
+                    .contentShape(Circle())
             }
-            .accessibilityLabel(isInking ? "结束手绘" : "标记")
-
-            toolbarButton(
-                annotationsVisible ? "隐藏批注" : "显示批注",
-                systemImage: annotationsVisible ? "eye.slash" : "eye"
-            ) {
-                controller.setAnnotationsHidden(annotationsVisible)
-                chromeRevision += 1
-            }
-
-            Spacer(minLength: 0)
-
-            if controller.hasUnsavedChanges {
-                toolbarButton("保存批注", systemImage: "square.and.arrow.down") {
-                    save(controller)
-                }
-            }
+            .accessibilityLabel("更多")
         }
-        .padding(.horizontal, 8)
-        .frame(height: Tokens.toolbarHeight)
-        .frame(maxWidth: .infinity)
-        .foregroundStyle(palette.label)
-        .background(.regularMaterial)
-        .overlay(alignment: .top) {
-            Divider()
-        }
-        .transition(.move(edge: .bottom).combined(with: .opacity))
+        .padding(.horizontal, Tokens.Spacing.m)
+        .padding(.top, Tokens.Spacing.xs)
     }
 
     private func toolbarButton(
@@ -361,6 +456,34 @@ public struct PDFReaderView: View {
         let above = selectionRect.minY - half - 12
         if above > 8 { return above }
         return min(selectionRect.maxY + half + 12, height - half - 8)
+    }
+
+    // MARK: - 目录 / 搜索 / 书签
+
+    /// 书签键：库内相对路径；万一算不出来（文件在库外）退回文件名，
+    /// 至少同一份文件在同一台设备上还能命中。
+    private var bookmarkKey: String {
+        let relative = settingsStore.relativePath(of: fileURL)
+        return relative.isEmpty ? fileURL.lastPathComponent : relative
+    }
+
+    private func toggleBookmarkCurrentPage() {
+        let now = bookmarks.toggle(page: currentPageIndex, for: bookmarkKey)
+        showToolbar = true
+        notice = now
+            ? "已加书签：第 \(currentPageIndex + 1) 页"
+            : "已移除书签：第 \(currentPageIndex + 1) 页"
+    }
+
+    /// 跳页统一走 `PDFJump`：与批注列表跳同一个通道，避免两套「跳哪去了」的实现。
+    private func jumpTo(page index: Int) {
+        guard let document, let page = document.page(at: index) else { return }
+        jump = PDFJump(pageIndex: index, bounds: page.bounds(for: .mediaBox))
+    }
+
+    /// 返回：有未保存批注才拦一下，否则直接退。
+    private func requestExit(controller: PDFAnnotationController) {
+        if controller.hasUnsavedChanges { showExitChoice = true } else { dismiss() }
     }
 
     // MARK: - 批注动作
@@ -406,7 +529,7 @@ public struct PDFReaderView: View {
         showToolbar = true
         if isInking {
             clearSelection()
-            notice = "手绘模式：直接在页面上书写，写完点工具条的「标记」→「结束手绘」"
+            notice = "画线模式：直接在页面上书写，写完点工具条的「画线」结束"
         } else {
             notice = nil
         }

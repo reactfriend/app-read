@@ -69,22 +69,27 @@ final class FileReaderUITests: XCTestCase {
         )
         shot(app, "04-最近阅读")
 
-        // 4. 设置：换深色主题，再换回浅色（后面截图要保持浅色底）
+        // 4. 设置：现在分「回收站 / 文本设置 / 关于」三列，主题在「文本设置」子页里
         app.tabBars.buttons["设置"].tap()
+        let textSettings = buttonBeginning(with: "文本设置", in: app)
+        XCTAssertTrue(scrollToHittable(textSettings, in: app), "设置页没找到「文本设置」入口")
+        textSettings.tap()
+
         let darkTheme = app.buttons["深色主题"]
         if scrollToHittable(darkTheme, in: app) {
             darkTheme.tap()
             sleep(1)
-            shot(app, "05-设置-深色主题")
+            shot(app, "05-文本设置-深色主题")
             let lightTheme = app.buttons["浅色主题"].firstMatch
             if scrollToHittable(lightTheme, in: app) { lightTheme.tap() }
         } else {
-            XCTAssertTrue(darkTheme.waitForExistence(timeout: 5), "设置页没找到主题按钮")
+            XCTAssertTrue(darkTheme.waitForExistence(timeout: 5), "文本设置页没找到主题按钮")
         }
+        // 回设置根页：导航返回按钮的文字是上一页标题
+        app.navigationBars.buttons.element(boundBy: 0).tap()
 
-        // 5. 回收站：恢复那条种子条目，确认列表变空
-        // 设置页比一屏长，回收站入口在下面，得先滑下来——直接判 isHittable 会误报「不可点」
-        let trashEntry = app.buttons["回收站"]
+        // 5. 回收站：设置页第一列，下钻后恢复那条种子条目，确认列表变空
+        let trashEntry = buttonBeginning(with: "回收站", in: app)
         XCTAssertTrue(scrollToHittable(trashEntry, in: app), "设置页没找到回收站入口")
         trashEntry.tap()
 
@@ -103,8 +108,6 @@ final class FileReaderUITests: XCTestCase {
             "点恢复后条目没消失"
         )
         shot(app, "07-回收站已恢复")
-        let close = app.buttons["关闭"].firstMatch
-        if close.exists { close.tap() }
 
         // 6. 回文件库收尾，确认恢复的文件回到了列表
         app.tabBars.buttons["文件库"].tap()
@@ -113,6 +116,12 @@ final class FileReaderUITests: XCTestCase {
     }
 
     // MARK: - 辅助
+
+    /// 设置页的行把「标题，说明」合成一个 label，按完整文案取会漏；这里按前缀取。
+    @MainActor
+    private func buttonBeginning(with prefix: String, in app: XCUIApplication) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", prefix)).firstMatch
+    }
 
     /// 每步都留一张图，xcresult 里能按名字翻
     @MainActor
