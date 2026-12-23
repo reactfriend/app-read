@@ -78,8 +78,12 @@ final class FileReaderUITests: XCTestCase {
         XCTAssertTrue(waitHittable(addBookmark), "书签面板里没有「加书签」\n\(app.debugDescription)")
         addBookmark.tap()
         XCTAssertTrue(
+            waitHittable(app.buttons["移除当前页"], timeout: 5),
+            "点「加书签」后按钮没翻成「移除当前页」\n\(app.debugDescription)"
+        )
+        XCTAssertTrue(
             elementBeginning(with: "第 1 页", in: app).waitForExistence(timeout: 5),
-            "加书签后列表里没有第 1 页"
+            "加书签后列表里没有第 1 页\n\(app.debugDescription)"
         )
         shot(app, "03e-书签面板")
         closePanel(app, name: "书签")

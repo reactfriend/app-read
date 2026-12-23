@@ -248,7 +248,10 @@ public struct PDFReaderView: View {
                 currentPage: currentPageIndex,
                 onJump: { page in jumpTo(page: page) },
                 onRemove: { page in bookmarks.remove(page: page, for: bookmarkKey) },
-                onToggleCurrent: { toggleBookmarkCurrentPage() }
+                onToggleCurrent: {
+                    toggleBookmarkCurrentPage()
+                    return bookmarks.pages(for: bookmarkKey)
+                }
             )
         }
         .alert("添加评论", isPresented: Binding(

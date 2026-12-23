@@ -207,13 +207,31 @@ struct PDFSearchPanel: View {
 /// 书签列表：点一条跳页，左滑删除；顶部显示当前页是否已加。
 struct BookmarkPanel: View {
 
-    let pages: [Int]
     let currentPage: Int
     let onJump: (Int) -> Void
     let onRemove: (Int) -> Void
-    let onToggleCurrent: () -> Void
+    /// 加/取消当前页，返回最新页列表：落盘在父层（`BookmarkStore` 不是 ObservableObject），
+    /// 面板拿返回值刷新自己，否则点完「加书签」列表不动（UI 走查实测）。
+    let onToggleCurrent: () -> [Int]
+
+    /// 面板自己持一份列表，才能在同一次弹层里即时反映增删。
+    @State private var pages: [Int]
 
     @Environment(\.dismiss) private var dismiss
+
+    init(
+        pages: [Int],
+        currentPage: Int,
+        onJump: @escaping (Int) -> Void,
+        onRemove: @escaping (Int) -> Void,
+        onToggleCurrent: @escaping () -> [Int]
+    ) {
+        self.currentPage = currentPage
+        self.onJump = onJump
+        self.onRemove = onRemove
+        self.onToggleCurrent = onToggleCurrent
+        _pages = State(initialValue: pages)
+    }
 
     private var currentBookmarked: Bool {
         pages.contains(currentPage)
@@ -243,7 +261,10 @@ struct BookmarkPanel: View {
                             }
                             .buttonStyle(.plain)
                             .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                                Button("删除", role: .destructive) { onRemove(page) }
+                                Button("删除", role: .destructive) {
+                                    onRemove(page)
+                                    pages.removeAll { $0 == page }
+                                }
                             }
                         }
                     }
@@ -258,7 +279,7 @@ struct BookmarkPanel: View {
                 }
                 ToolbarItem(placement: .primaryAction) {
                     Button(currentBookmarked ? "移除当前页" : "加书签") {
-                        onToggleCurrent()
+                        pages = onToggleCurrent()
                     }
                 }
             }
