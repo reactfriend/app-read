@@ -22,6 +22,9 @@ public struct RootTabView: View {
     /// 全局唯一的设置存储（BUG 清单 B28）：各页只读这一份，避免各自 `SettingsStore()`
     /// 读到陈旧副本、写回时把别人刚存的覆盖抹掉。
     @State private var settings = SettingsStore()
+    /// 撤销栈也必须是全库唯一的一份（BUG 清单 B36）：`DirectoryView` 每个目录一个实例，
+    /// 栈跟着目录走的话，在根目录删完进子文件夹，「撤销」就凭空消失了。
+    @State private var undo = LibraryUndoStore()
 
     /// 当前 Tab：给 CI 截图用启动参数指定，正常启动就是 0（文件库）
     @State private var selectedTab = 0
@@ -78,6 +81,7 @@ public struct RootTabView: View {
         // 直接 crash（表现为一进这两屏就回桌面）。Tab 内的页面在 Group 之下，所以一直没暴露。
         .environment(inbox)
         .environment(settings)
+        .environment(undo)
     }
 
     private var documentsURL: URL {

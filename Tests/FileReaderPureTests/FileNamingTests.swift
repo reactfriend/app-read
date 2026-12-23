@@ -82,4 +82,52 @@ final class FileNamingTests: XCTestCase {
         XCTAssertEqual(FileNaming.fallbackName(existing: []), "未命名.txt")
         XCTAssertEqual(FileNaming.fallbackName(existing: ["未命名.txt"]), "未命名 1.txt")
     }
+
+    // MARK: - B34：字符数合法但字节数超限
+
+    /// 70 个 emoji = 70 字符（≤80）但 280 字节（>255）：旧实现放过去，写盘时 `copyItem` 抛 ENAMETOOLONG
+    func testValidateRejectsNameThatIsShortEnoughButTooManyBytes() {
+        let name = String(repeating: "😀", count: 70)
+        XCTAssertLessThanOrEqual(name.count, FileNaming.maxNameLength)
+        XCTAssertGreaterThan(name.utf8.count, FileNaming.maxNameByteCount)
+
+        XCTAssertThrowsError(try FileNaming.validateUserInput(name)) { error in
+            XCTAssertEqual(error as? FileNamingError, .tooLongBytes(limit: 255))
+        }
+    }
+
+    /// 截断后仍然保留扩展名，且字符、字节两条限制都满足
+    func testSanitizeKeepsExtensionAndRespectsByteLimit() {
+        let raw = String(repeating: "😀", count: 80) + ".txt"
+        let name = FileNaming.sanitize(raw)
+
+        XCTAssertTrue(name.hasSuffix(".txt"), "截断不该把扩展名丢掉，实际：\(name)")
+        XCTAssertLessThanOrEqual(name.utf8.count, FileNaming.maxNameByteCount)
+        XCTAssertLessThanOrEqual(name.count, FileNaming.maxNameLength)
+    }
+
+    /// 生成「 1」这类序号后，名字本身也得合法：旧实现只截原始名，追加序号后又超了
+    func testUniqueNameStaysWithinLimitsAfterIncrementing() {
+        let base = String(repeating: "字", count: 80)
+        let taken = base + ".pdf"
+        let name = FileNaming.uniqueName(base: base, pathExtension: "pdf", existing: [taken])
+
+        XCTAssertNotEqual(name, taken)
+        XCTAssertLessThanOrEqual(name.utf8.count, FileNaming.maxNameByteCount)
+        XCTAssertLessThanOrEqual(name.count, FileNaming.maxNameLength)
+        XCTAssertTrue(name.hasSuffix(".pdf"), "序号名也要保留扩展名，实际：\(name)")
+    }
+
+    /// 粘贴副本策略的序号更长（「 副本 2」），同样不能越界
+    func testPasteCopyNameStaysWithinLimits() {
+        let base = String(repeating: "😀", count: 60)
+        let existing = [base + ".txt", base + FileNaming.pasteSuffix + ".txt"]
+        let name = FileNaming.uniqueName(
+            base: base, pathExtension: "txt", existing: existing, strategy: .pasteCopy
+        )
+
+        XCTAssertLessThanOrEqual(name.utf8.count, FileNaming.maxNameByteCount)
+        XCTAssertLessThanOrEqual(name.count, FileNaming.maxNameLength)
+        XCTAssertFalse(existing.contains(name))
+    }
 }

@@ -17,6 +17,8 @@ struct MoveTargetPicker: View {
 
     @Environment(\.dismiss) private var dismiss
     @State private var nodes: [FolderNode] = []
+    /// 候选算完之前不能把「空列表」当成「没有可移动目标」，否则一进来先闪一下空态（B31）
+    @State private var isLoading = true
 
     init(
         libraryRoot: URL,
@@ -57,12 +59,19 @@ struct MoveTargetPicker: View {
             }
             .listStyle(.insetGrouped)
             .overlay {
-                if nodes.isEmpty {
+                if isLoading {
                     FRLoadingView()
+                } else if nodes.isEmpty {
+                    FREmptyState(
+                        title: "没有可移动到的文件夹",
+                        systemImage: "folder.badge.questionmark",
+                        message: "除了它自己和它里面的文件夹，库里还没有别的去处。先新建一个文件夹再移动。"
+                    )
                 }
             }
             .task {
                 nodes = FolderIndex.folders(in: libraryRoot, excluding: movingURLs)
+                isLoading = false
             }
         }
     }

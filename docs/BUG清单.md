@@ -326,6 +326,14 @@
 - 后果：根目录删了文件，进入子文件夹后「撤销」按钮消失；同一份栈也不跨 App 重启。
 - 修法：提升到 `RootTabView` 级共享实例；重启不持久化可以接受，但要在规格里写明。
 
+### B37 带启动参数直进阅读器 / 回收站，App 直接回桌面
+
+- 位置：`RootTabView.swift` 的修饰链——`.environment(inbox)` / `.environment(settings)` 原来写在 `.fullScreenCover`、`.sheet` **之前**
+- 事实：弹层内容由 presentation 修饰器创建，是那一层的兄弟子树，拿不到「写在它前面」的 environment 注入。于是 `-frOpenFile`（阅读器）与 `-frRecycleBin`（回收站）两条路径下，`PDFReaderView` / `RecycleBinView` 读非可选的 `@Environment(SettingsStore.self)` 直接崩，CI 截到的是 iOS 桌面而不是 App。
+- 为什么之前没暴露：Tab 内的三页都挂在 `Group` 之下，能拿到注入，所以「设置」「文件列表」截图一直正常；从 `LibraryView` 点开 PDF 也能拿到（它的祖先链里有那份注入）。只有 `RootTabView` 自己弹的两屏踩到。
+- 修法：两个注入挪到整条修饰链最外层。同一处顺带定下纪律：**任何 `.environment()` 都要写在所有 presentation 修饰器之后**。
+- 附带改动：阅读器 `showToolbar` 初值改为 `true`。原先默认隐藏、唯一唤出方式是「点正文」，而 fullScreenCover 里既无系统导航栏也无侧滑返回，一旦这一下没识别到，用户就被困在阅读器里。现在进阅读器即可见「返回」，点正文切换显隐。
+
 ---
 
 ## D. 查过、确认不是 bug 的点（避免重复排查）

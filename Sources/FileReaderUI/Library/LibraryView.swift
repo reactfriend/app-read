@@ -30,8 +30,9 @@ struct DirectoryView: View {
     /// 文件级阅读设置：改名/移动后要跟着文件走（BUG 清单 B08）。
     /// 单一实例由 `RootTabView` 经 environment 下发，禁止在这儿自己 `SettingsStore()`（B28）
     @Environment(SettingsStore.self) private var settingsStore
-    /// 撤销栈（文档 §4.2）：删除、移动、改名、新建文件夹各可撤 10 条
-    @State private var undo = LibraryUndoStore()
+    /// 撤销栈（文档 §4.2）：删除、移动、改名、新建文件夹各可撤 10 条。
+    /// 单一实例由 `RootTabView` 下发，全库共用一个栈（B36）——否则切目录就找不到撤销
+    @Environment(LibraryUndoStore.self) private var undo
 
     @State private var isImporting = false
     @State private var showNewFolder = false
@@ -107,6 +108,11 @@ struct DirectoryView: View {
             }
             .fullScreenCover(item: $openFile) { file in
                 ReaderView(fileURL: file.url)
+            }
+            // 阅读器关掉后重读一次目录：批注保存会改文件的体积与修改时间，
+            // 不刷新列表就还是旧数据，用户会以为没存上（B32）。口径同 RecentView。
+            .onChange(of: openFile == nil) { _, isClosed in
+                if isClosed { store.reload() }
             }
     }
 
