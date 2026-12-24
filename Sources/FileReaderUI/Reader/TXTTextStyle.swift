@@ -55,10 +55,16 @@ enum TXTTextStyle {
         )
     }
 
-    /// 单页可用区域：整块画布扣掉左右页边距与上下安全留白。
+    /// 顶部留给「返回 + 文件名」这条浮层的空间。
+    ///
+    /// 浮层是盖在正文上的：不预留的话第一行会钻到返回按钮和文件名底下（CI 截图里
+    /// 就出现过首行被裁掉一半）。预留量固定，工具条显隐时正文不跳。
+    static let topChromeInset: CGFloat = 52
+
+    /// 单页可用区域：整块画布扣掉左右页边距、上下留白与顶部浮层。
     static func pageSize(canvas: CGSize, settings: ReaderSettings) -> CGSize {
         let horizontal = CGFloat(settings.margin.horizontalInset) * 2
-        let vertical = Tokens.Spacing.xl * 2
+        let vertical = Tokens.Spacing.xl * 2 + topChromeInset
         return CGSize(
             width: max(canvas.width - horizontal, 1),
             height: max(canvas.height - vertical, 1)
