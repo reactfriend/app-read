@@ -51,6 +51,10 @@ public struct PDFReaderView: View {
     /// 加密 PDF（文档 §13.3 验证边界）：先解锁再渲染，密码错留在面板内重试
     @State private var lockedDocument: PDFDocument?
     @State private var showPasswordPrompt = false
+    /// 真的打不开（`PDFDocument(url:)` 返回 nil）才置 true。
+    /// 之前只判断 `document == nil`，而 `document` 要等 `.task` 里同步解析完才有值，
+    /// 于是任何一次正常打开都会先闪一帧「无法打开 / 这个 PDF 可能已损坏」（录屏 03:57 实测）。
+    @State private var didFailToLoad = false
 
     // 工具条三件套（需求：目录 / 搜索 / 书签）
     @State private var showOutline = false
@@ -77,7 +81,7 @@ public struct PDFReaderView: View {
         Group {
             if let document, let controller, let settings {
                 content(document: document, controller: controller, settings: settings)
-            } else {
+            } else if lockedDocument != nil || didFailToLoad {
                 FREmptyState(
                     title: lockedDocument == nil ? "无法打开" : "需要密码",
                     systemImage: lockedDocument == nil ? "doc.questionmark" : "lock.doc",
@@ -85,10 +89,15 @@ public struct PDFReaderView: View {
                         ? "这个 PDF 可能已损坏"
                         : "这个 PDF 受密码保护，输入密码后可继续阅读"
                 )
+            } else {
+                // 首帧/解析中：只放进度，绝不再把「无法打开」当loading态用
+                ProgressView()
+                    .controlSize(.large)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         // 画布底色跟阅读主题走（主题内部本身带深浅两套分量），不再写死黑
-        .background(Tokens.palette(for: settings?.theme ?? .light).background.ignoresSafeArea())
+        .background(Tokens.palette(for: settings?.theme ?? .light).surface.ignoresSafeArea())
         .task { prepare() }
         .onDisappear { brightness.restore() }
         .sheet(isPresented: $showPasswordPrompt) {
@@ -118,7 +127,9 @@ public struct PDFReaderView: View {
             PDFKitRepresentable(
                 document: document,
                 mode: settings.pageTurnMode,
-                background: UIColor(palette.background),
+                // 画布用「纸张色」而不是更暗的底色：单页 PDF 比屏幕短，底部必然留白，
+                // 底色和纸一样时那片白就是页面本身的延续，不再是一条灰带（录屏 03:59 实测观感问题）。
+                background: UIColor(palette.surface),
                 clearSelectionToken: clearSelectionToken,
                 jump: jump,
                 initialPageIndex: initialPageIndex,
@@ -199,12 +210,25 @@ public struct PDFReaderView: View {
         // 「11:12」那排图标压住（iOS 走查截图实测），所以这里固定隐藏，
         // 让顶部只由浮层里的返回/更多胶囊负责。
         .statusBarHidden(true)
-        .sheet(isPresented: $showPanel) {
-            ReaderSettingsPanel(settings: binding(fallback: settings))
-                .presentationDetents([.height(340)])
-                .presentationDragIndicator(.visible)
+        // 页面级面板一律整页打开（.fullScreenCover），不从底部升一张伸缩卡：
+        // 单手拿着手机时，屏幕下半部分是拇指区，底部卡片顶部的手柄总要够一下，
+        // 目录/搜索/书签/批注/签名/字号这些「会停留一会儿」的界面不适合待在那儿。
+        .fullScreenCover(isPresented: $showPanel) {
+            NavigationStack {
+                ScrollView {
+                    ReaderSettingsPanel(settings: binding(fallback: settings))
+                        .padding(Tokens.Spacing.l)
+                }
+                .navigationTitle("字号与版式")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("完成") { showPanel = false }
+                    }
+                }
+            }
         }
-        .sheet(isPresented: $showAnnotationList) {
+        .fullScreenCover(isPresented: $showAnnotationList) {
             AnnotationListPanel(
                 document: document,
                 controller: controller,
@@ -219,7 +243,7 @@ public struct PDFReaderView: View {
                 }
             )
         }
-        .sheet(isPresented: $showSignaturePad) {
+        .fullScreenCover(isPresented: $showSignaturePad) {
             SignaturePadView(
                 onCancel: { showSignaturePad = false },
                 onFinish: { image in
@@ -227,14 +251,13 @@ public struct PDFReaderView: View {
                     addSignature(image, controller: controller)
                 }
             )
-            .presentationDetents([.large])
         }
-        .sheet(isPresented: $showOutline) {
+        .fullScreenCover(isPresented: $showOutline) {
             PDFOutlinePanel(document: document) { index in
                 jumpTo(page: index)
             }
         }
-        .sheet(isPresented: $showSearch) {
+        .fullScreenCover(isPresented: $showSearch) {
             PDFSearchPanel(document: document) { selection in
                 guard let page = selection.pages.first else { return }
                 let pageIndex = document.index(for: page)
@@ -244,7 +267,7 @@ public struct PDFReaderView: View {
                 )
             }
         }
-        .sheet(isPresented: $showBookmarks) {
+        .fullScreenCover(isPresented: $showBookmarks) {
             BookmarkPanel(
                 pages: bookmarks.pages(for: bookmarkKey),
                 currentPage: currentPageIndex,
@@ -583,7 +606,11 @@ public struct PDFReaderView: View {
     }
 
     private func load(_ store: ReaderSessionStore) {
-        guard let document = PDFDocument(url: fileURL) else { return }
+        guard let document = PDFDocument(url: fileURL) else {
+            // 只有解析真的失败才进入「无法打开」，正常文件不会经过这里
+            didFailToLoad = true
+            return
+        }
         // 加密文档：PDFDocument 能建出来但内容是锁的，直接渲染是白页，先要密码
         if document.isLocked {
             lockedDocument = document

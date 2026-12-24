@@ -61,13 +61,12 @@ public struct RootTabView: View {
         .fullScreenCover(item: $screenshotFile) { file in
             ReaderView(fileURL: file.url)
         }
-        .sheet(isPresented: $showTrashForScreenshot) {
-            // 回收站已改成「设置 → 下钻」的子页，脱离 NavigationStack 就没有标题与工具栏；
-            // 截图入口直接弹这一层，所以自己补一个栈
+        // 截图入口也走整页：回收站在真实路径里是「设置 → 下钻」的一整页，
+        // 这里若用 sheet，截图和录屏会呈现成一张底部伸缩卡，与实际形态不符。
+        .fullScreenCover(isPresented: $showTrashForScreenshot) {
             NavigationStack {
                 RecycleBinView()
             }
-            .presentationDetents([.medium, .large])
         }
         // 文档 §5 收件箱：其他 App「用 FileReader 打开」送进来的文件先进收件箱
         .onOpenURL { url in

@@ -79,7 +79,6 @@ struct PDFOutlinePanel: View {
                 }
             }
         }
-        .presentationDetents([.medium, .large])
     }
 
     private func flatten(_ outline: PDFOutline?, depth: Int, document: PDFDocument) -> [Entry] {
@@ -170,7 +169,6 @@ struct PDFSearchPanel: View {
                 }
             }
         }
-        .presentationDetents([.medium, .large])
     }
 
     private func pageLabel(for selection: PDFSelection) -> String {
@@ -284,7 +282,6 @@ struct BookmarkPanel: View {
                 }
             }
         }
-        .presentationDetents([.medium, .large])
     }
 }
 #endif

@@ -38,6 +38,21 @@ final class FileReaderUITests: XCTestCase {
         }
         pdf.tap()
 
+        // 1b. 打开瞬间不能先闪一帧「无法打开 / 这个 PDF 可能已损坏」。
+        // 录屏 03:57 实测过这个假错误态：document 还没解析完时被当成「已损坏」渲染了。
+        var sawFailureFlash = false
+        for _ in 0..<12 {
+            if app.staticTexts["无法打开"].exists {
+                sawFailureFlash = true
+                break
+            }
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+        XCTAssertFalse(
+            sawFailureFlash,
+            "打开正常 PDF 时闪出了「无法打开」占位\n\(app.debugDescription)"
+        )
+
         // 2. 阅读页：工具条默认展开（一进来就能退出），点正文收起、再点展开。
         sleep(4) // 等 PDF 首屏渲染，太早点在白页上
         let back = app.buttons["返回"]

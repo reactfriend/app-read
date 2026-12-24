@@ -90,18 +90,29 @@ public struct EpubReaderView: View {
             model.flush()
             brightness.restore()
         }
-        .sheet(isPresented: $showSettings) {
+        // 与 PDF 阅读器一致：字号/目录这类会停留一会儿的面板整页打开，不从底部升伸缩卡
+        .fullScreenCover(isPresented: $showSettings) {
             if let settings {
-                ReaderSettingsPanel(
-                    settings: binding(fallback: settings),
-                    showsFontFamily: true,
-                    formatNote: "EPUB 为流式排版：字号、字体、页边距与主题都会即时重排。"
-                )
-                .presentationDetents([.height(400)])
-                .presentationDragIndicator(.visible)
+                NavigationStack {
+                    ScrollView {
+                        ReaderSettingsPanel(
+                            settings: binding(fallback: settings),
+                            showsFontFamily: true,
+                            formatNote: "EPUB 为流式排版：字号、字体、页边距与主题都会即时重排。"
+                        )
+                        .padding(20)
+                    }
+                    .navigationTitle("字号与版式")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("完成") { showSettings = false }
+                        }
+                    }
+                }
             }
         }
-        .sheet(isPresented: $showTOC) {
+        .fullScreenCover(isPresented: $showTOC) {
             tocSheet
         }
     }
@@ -214,7 +225,6 @@ public struct EpubReaderView: View {
                 }
             }
         }
-        .presentationDetents([.medium, .large])
     }
 
     private func failed(_ message: String) -> some View {
