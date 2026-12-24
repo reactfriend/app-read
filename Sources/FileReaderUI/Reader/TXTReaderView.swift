@@ -117,16 +117,6 @@ public struct TXTReaderView: View {
                                     if value.translation.width < 0 { turnPage(by: 1) } else { turnPage(by: -1) }
                                 }
                         )
-                        .onChange(of: pageSize) { _, newValue in
-                            canvasDidResize(newValue)
-                        }
-                        .onChange(of: settings?.fontSize) { _, _ in repaginateNow() }
-                        .onChange(of: settings?.fontFamily) { _, _ in repaginateNow() }
-                        .onChange(of: settings?.margin) { _, _ in repaginateNow() }
-                        .onAppear {
-                            // 首次进入：画布刚量出来，先记尺寸再分页
-                            canvasDidResize(pageSize)
-                        }
                 }
 
                 if showToolbar {
@@ -135,6 +125,14 @@ public struct TXTReaderView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // 量画布这件事必须挂在不依赖正文的容器上：若挂在 TXTPageView 上，
+            // 它要先有 attributed 才出现，而 attributed 又要先知道画布尺寸——
+            // 两边互等，首屏永远分不出页（真机上就是「白页 + 工具条」）。
+            .onAppear { canvasDidResize(pageSize) }
+            .onChange(of: pageSize) { _, newValue in canvasDidResize(newValue) }
+            .onChange(of: settings?.fontSize) { _, _ in repaginateNow() }
+            .onChange(of: settings?.fontFamily) { _, _ in repaginateNow() }
+            .onChange(of: settings?.margin) { _, _ in repaginateNow() }
             .overlay(alignment: .top) {
                 if showToolbar {
                     topChrome
