@@ -12,7 +12,9 @@ struct TXTFindPanel: View {
     let pageRanges: [NSRange]
     let onJump: (Int) -> Void
 
-    private struct Hit: Identifiable {
+    /// 一条命中。不能写成 `private`：`scan` 是 `nonisolated static`、要在后台任务里被调，
+    /// 返回类型若是私有类型，Swift 会要求把 `scan` 也降成私有（Xcode 直接编译失败）。
+    struct Hit: Identifiable {
         let id: String
         let page: Int
         let snippet: String
