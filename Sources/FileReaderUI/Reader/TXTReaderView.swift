@@ -103,7 +103,7 @@ public struct TXTReaderView: View {
                         // 上边距要和 pageSize 扣掉的量一致：多留一条浮层的高度，
                         // 正文从返回按钮下面开始，首行不会被文件名压住
                         .padding(.top, Tokens.Spacing.xl + TXTTextStyle.topChromeInset)
-                        .padding(.bottom, Tokens.Spacing.xl)
+                        .padding(.bottom, Tokens.Spacing.xl + TXTTextStyle.bottomChromeInset)
                         .background(palette.surface)
                         .contentShape(Rectangle())
                         // 点按分三块：左侧上一页、右侧下一页、中间唤/收工具条。

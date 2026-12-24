@@ -61,10 +61,15 @@ enum TXTTextStyle {
     /// 就出现过首行被裁掉一半）。预留量固定，工具条显隐时正文不跳。
     static let topChromeInset: CGFloat = 52
 
-    /// 单页可用区域：整块画布扣掉左右页边距、上下留白与顶部浮层。
+    /// 底部留给工具条的固定空间：工具条同样盖在正文上，不预留时每页最后一行
+    /// 的下半截会被压住（截图 `03b` 里「第 7 段」就被切了）。工具条收起时
+    /// 这块就是正常的页脚留白，不随显隐跳动。
+    static let bottomChromeInset: CGFloat = Tokens.toolbarHeight
+
+    /// 单页可用区域：整块画布扣掉左右页边距、上下留白与顶 / 底浮层。
     static func pageSize(canvas: CGSize, settings: ReaderSettings) -> CGSize {
         let horizontal = CGFloat(settings.margin.horizontalInset) * 2
-        let vertical = Tokens.Spacing.xl * 2 + topChromeInset
+        let vertical = Tokens.Spacing.xl * 2 + topChromeInset + bottomChromeInset
         return CGSize(
             width: max(canvas.width - horizontal, 1),
             height: max(canvas.height - vertical, 1)
