@@ -157,6 +157,9 @@ jobs:
           RECORDER=$!
           sleep 3
 
+          # 关键：测试失败时也必须走完下面的日志打印，否则日志留在 artifact 里、
+          # 控制台上只有一句 "exit code 65"，等于没有取证。
+          set +e
           xcodebuild test \
             -project FileReader.xcodeproj \
             -scheme FileReader \
@@ -166,6 +169,7 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             > ui-test.log 2>&1
           TEST_EXIT=$?
+          set -e
 
           sleep 2
           kill -INT "$RECORDER" 2>/dev/null || true
@@ -174,7 +178,7 @@ jobs:
           echo "===== UI 测试日志尾部 ====="
           tail -80 ui-test.log
           echo "===== 测试结果行 ====="
-          grep -nE "Test Case .*(passed|failed)|Failing tests|error:" ui-test.log | head -40 || true
+          grep -nE "Test Case .*(passed|failed)|Failing tests|error:|Assertion Failure|XCTAssert" ui-test.log | head -60 || true
           echo "===== 录屏 ====="
           ls -l shots/*.mp4 2>/dev/null || echo "没有生成录屏文件"
           exit "$TEST_EXIT"
