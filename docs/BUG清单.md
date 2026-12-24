@@ -181,25 +181,31 @@
 
 ### B19 TXT 只走 QuickLook，没有阅读体验
 
-- 事实：TXT 有独立路由判断，但最终仍进 `QuickLookReaderView`。字号、主题、亮度、进度全部不生效，规格 §9 对 TXT 的要求（分页、字号、进度）未落地。
+- 事实（修前）：TXT 有独立路由判断，但最终仍进 `QuickLookReaderView`。字号、主题、亮度、进度全部不生效，规格 §9 对 TXT 的要求（分页、字号、进度）未落地。
+- 已修（2026-12-24）：`FileRoute` 新增 `.text`（txt/text/log/md），`ReaderView` 路由到新的 `TXTReaderView`。
+  - 纯层 `TextFileDecoder`：UTF-8 / UTF-16 / UTF-16LE / UTF-16BE / GB18030 / Big5 依次试、去 BOM；文件库全文搜索也改走它，中文不再解成乱码。
+  - 纯层 `TXTPageMath` + Core `TextPaginator`：**分页与绘制都拿「整篇富文本 + 起始位置」建 frame**，量与画同一条路径，页边界不跳字；一次建 framesetter 连续翻页，线性复杂度。
+  - UI：点左侧 / 右侧翻页、中间切换工具条、横滑翻页、页码胶囊跳页（越界只提示不夹取）、字号 / 字体 / 行距 / 段距 / 主题 / 页边距 / 亮度跟随设置、续读、页内搜索、书签；**只有真的分页出正文才 `markOpened`**，避免打开失败也记一条进度。
+  - 边界：>20 万字符给「文件太大」明确提示，不静默卡住；画布尺寸变化（旋转、分屏）后重排并保持阅读位置。
 
 ### B20 阅读器没有页码、跳页与目录
 
 - 位置：`PDFReaderView` 工具条（返回 / 批注显隐 / 设置 / 批注列表）
-- 事实：规格 §10 要求底部显示「当前页 / 总页」并支持跳页、PDF 大纲目录。当前两者都没有，长文档只能一路滑。
+- 事实（修前）：规格 §10 要求底部显示「当前页 / 总页」并支持跳页、PDF 大纲目录。当前两者都没有，长文档只能一路滑。
+- 已修（2026-12-24）：纯层 `PageNavigator`（标签 `3 / 12`、`clamp`、用户输入解析支持全角数字、1 起、越界返回 nil 不夹取，6 例实测）；PDF 与 TXT 阅读器工具条右端都有页码胶囊（视觉 28pt、命中区 44pt、`monospacedDigit`、无障碍「第 N 页，共 M 页」），点击输入页码跳转。
 
 ### B21 保存批注后会把「显示批注」强制打开
 
 - 位置：`PDFAnnotationController.save`（`:289-308`）先 `restoreHiddenAnnotations()`，再 `isAnnotationDisplayEnabled = true`
 - 事实：隐藏态是用户手动设的；保存后 UI 状态被改回显示。
 - 后果：读者习惯隐藏批注看书，每次保存退出再进来，页面又满是高亮。
-- 修法：保存前恢复显示（PDFKit 写回的必要条件），保存后按保存前的可见性重新 `setAnnotationsHidden`，并同步工具条标题。
+- 已修（2026-12-24）：保存前记下 `wasHidden`，压平成功 / 失败 / `defer` 三条路径都按原态还原，工具条标题同步；Core 用例 `testSaveKeepsAnnotationsHiddenWhenUserHadHiddenThem` / `...VisibleWhenUserHadThemVisible` 覆盖往返。
 
 ### B22 最近阅读的行不会因外部删除而自愈
 
 - 位置：`RecentView.reload`（只读持久化记录）、`RootTabView.launch`（启动时 `reconcile` 一次）
 - 事实：App 运行中被「文件」App 或 iCloud 删掉的文件，会一直在最近阅读里显示，点进去才提示不存在并清理。
-- 修法：`RecentView` 出现时（`.task` / `scenePhase == .active`）调一次 `PersistenceCascade.reconcile` 再 reload。
+- 已修（2026-12-24）：`RecentView` 出现、下拉刷新、回到前台、退出阅读器时都先 `PersistenceCascade.reconcile` 再 reload；对账前把回收站里仍可恢复的路径组进 `preserving:`，避免「删掉再恢复」后丢页码。
 
 ### B23 体积上限在 `fileSize` 读不到时形同失效
 
@@ -319,7 +325,7 @@
 - 位置：`ImportLimits.validateRootCount`（`:42`）只被 `LibraryStore.importFiles` 与 `createFolder` 调用
 - 触发：回收站恢复到根目录、把项目「移动到」根目录、撤销一次「移出根目录」。
 - 后果：规格 §4.2 的上限只在导入路径成立。
-- 修法：`FileOperator.move` 目标为根时、`TrashStore.restore` 的 fallback 分支都校验一次；或在规格里明确写「恢复 / 移动不受 30 项限制」并让 UI 文案一致。
+- 已修（2026-12-24）：新增 `FileOperationError.rootTooFull`，`FileOperator.move` 目标为根时校验；`TrashStore.restore` 在「回落根目录」分支同样校验并抛 `TrashError.restoreFailed`——拦住后条目留在回收站、文件不被放回。`FileOperatorTests` 3 例 + `TrashStoreTests.restoreFallbackIsRejectedWhenRootIsFull` 实测通过。
 
 ### B34 名称长度按「字符」算，不按 UTF-8 字节
 
@@ -332,7 +338,13 @@
 
 - 位置：`ArchiveExtraction.safeRelativePath` / `isSkippable` 有实现有单测，但 `ArchiveService.unzip` 直接调 `fileManager.unzipItem(at:to:)`
 - 事实：zip-slip 的实际防护完全依赖 ZIPFoundation 自身，我们自己写的那层是死代码；包内若是「单个顶层文件夹」，解出来会多套一层同名目录。
-- 修法：要么把过滤接到解压前（先读条目清单再决定），要么删掉这两个函数并把口径写进注释；顺带处理「包内只有一层目录」的解包扁平化。
+- 已修（2026-12-24）：纯层 `ArchiveExtraction.plan` 把过滤做成**先规划、再落盘**——zip-slip / `__MACOSX` / 资源叉 / 软链接全量拦下，同名条目去重，「所有条目同处一个顶层目录」时压平（先剔掉顶层目录自身的条目再求共同前缀，否则永远压不平），已有子条目的目录条目直接丢弃（解包会自建父目录，个别包会重复出现）。`ArchiveService.unzip` 改为 `Archive(url:accessMode:.read)` + `entries()` + 逐条 `extract`，取消与失败仍只回收本次新建目录。
+- 踩坑：ZIPFoundation 3.x 把 `Archive` 改成了 actor，条目类型是模块级 `Entry`，写 `Archive.Entry` 会编译失败（CI 抓到一次）。
+
+### B35b 体积显示不足 1 KB 显示成 `0.5 KB`
+
+- 事实：`DisplayFormat.byteSize` 用 KB 起步并保留一位小数，559 字节显示 `0.5 KB`，用户看不出到底多大、也看不出「是不是空文件」。
+- 已修（2026-12-24）：不足 1 KB 一律输出 `NNN B`（`0 B` / `559 B` / `1023 B`），负数归 0；1 KB 以上口径不变（KB/MB/G）。
 
 ### B36 撤销栈跨目录不共享
 
@@ -383,7 +395,7 @@ CI 证据：`tests` 51329864014 success（macOS `swift test` + Linux 纯逻辑�
 
 ### 仍未做（明确列出，不当已完成）
 
-- EPUB 工具条只有 返回 / 字号 / 目录 + 进度；搜索、画线、显示注释、书签四项受 Readium 侧能力未接影响。
+- EPUB 工具条已补 **搜索**（`publication.search` 全文检索，去抖 300ms、最多 100 条带上下文）与 **书签**（`EpubBookmarkStore` 旁挂 JSON 存 Locator，同一位置二次点击取消，单本 200 上限，改名/移动跟随搬键）；**画线高亮**与**显示注释**仍未接——`显示注释` 按用户口径本就只给 PDF；画线要读 Readium 的 decoration + 文本选择桥接，单独排期，不做假按钮。
 - `06-回收站.png` 这张截图走的是 DEBUG 启动参数（`-frRecycleBin`）弹出的 sheet 路线；用户真实路径是设置页下钻，由 XCUITest 验证，截图不能代表路径形态。
 
 ---
