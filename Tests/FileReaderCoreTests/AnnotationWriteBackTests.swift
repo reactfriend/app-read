@@ -139,6 +139,67 @@ final class AnnotationWriteBackTests: XCTestCase {
         XCTAssertEqual(controller.annotationCount, 0, "删掉的注释不能跟着 restore 复活")
     }
 
+    // MARK: - B21：保存后保持原来的隐藏态
+
+    func testSaveKeepsAnnotationsHiddenWhenUserHadHiddenThem() throws {
+        let url = try Self.makeBlankPDF()
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        let document = try XCTUnwrap(PDFDocument(url: url))
+        let page = try XCTUnwrap(document.page(at: 0))
+        let controller = PDFAnnotationController(document: document)
+
+        let highlight = PDFAnnotation(
+            bounds: CGRect(x: 60, y: 700, width: 200, height: 14),
+            forType: .highlight,
+            withProperties: nil
+        )
+        highlight.userName = UUID().uuidString
+        controller.stageWhileHidden(highlight, on: page)
+
+        controller.setAnnotationsHidden(true)
+        XCTAssertFalse(controller.isAnnotationDisplayEnabled)
+
+        _ = try controller.save(to: url)
+
+        XCTAssertFalse(
+            controller.isAnnotationDisplayEnabled,
+            "保存只是写文件的必要步骤，不该把用户手动设的「隐藏批注」改成显示"
+        )
+        XCTAssertEqual(controller.annotationCount, 0, "隐藏态下页面上不该有注释")
+
+        // 文件里必须真的写进去了：隐藏是显示层的事，不是不保存
+        let reopened = try XCTUnwrap(PDFDocument(url: url))
+        let savedPage = try XCTUnwrap(reopened.page(at: 0))
+        XCTAssertEqual(savedPage.annotations.count, 1)
+
+        // 用户再点一次「显示注释」，那条高亮要能回来
+        controller.setAnnotationsHidden(false)
+        XCTAssertEqual(controller.annotationCount, 1)
+    }
+
+    /// 可见态保存后不能被顺手切成隐藏（回归方向相反的那一半）
+    func testSaveKeepsAnnotationsVisibleWhenUserHadThemVisible() throws {
+        let url = try Self.makeBlankPDF()
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        let document = try XCTUnwrap(PDFDocument(url: url))
+        let page = try XCTUnwrap(document.page(at: 0))
+        let controller = PDFAnnotationController(document: document)
+
+        let highlight = PDFAnnotation(
+            bounds: CGRect(x: 60, y: 700, width: 200, height: 14),
+            forType: .highlight,
+            withProperties: nil
+        )
+        controller.stageWhileHidden(highlight, on: page)
+
+        _ = try controller.save(to: url)
+
+        XCTAssertTrue(controller.isAnnotationDisplayEnabled)
+        XCTAssertEqual(controller.annotationCount, 1)
+    }
+
     // MARK: - 夹具
 
     /// 用 CGPDFContext 写一份真实的单页 PDF：`PDFPage()` 拼出来的空页在往返里不一定可靠。

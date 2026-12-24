@@ -90,6 +90,32 @@ struct TrashStoreTests {
         #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent("b.txt").path))
     }
 
+    /// B33：回落到根目录这一条也要守 30 项上限，否则「删掉子文件夹里的文件 → 恢复」就能绕过限制
+    @Test func restoreFallbackIsRejectedWhenRootIsFull() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let folder = root.appendingPathComponent("临时目录", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = try writeFile("b.txt", in: folder)
+        let store = TrashStore(rootURL: root)
+        _ = try store.moveToTrash(at: file, isDirectory: false, relativePath: "临时目录/b.txt")
+        try FileManager.default.removeItem(at: folder)
+
+        // 根目录补到 30 项
+        for index in 0..<ImportLimits.rootMaxItems {
+            try writeFile("f\(index).txt", in: root, text: "x")
+        }
+
+        let entry = try #require(store.load().first)
+        #expect(throws: TrashError.self) {
+            try store.restore(entry)
+        }
+        // 拦下后条目还在回收站里，没有被吞掉
+        #expect(store.load().count == 1)
+        #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent("b.txt").path) == false)
+    }
+
     @Test func purgeRemovesOnlyTrashCopy() throws {
         let root = try makeRoot()
         defer { try? FileManager.default.removeItem(at: root) }

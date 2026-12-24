@@ -8,6 +8,7 @@ public enum FileOperationError: Error, Equatable, Sendable {
     case destinationInsideSelf
     case invalidName(String)
     case nameConflict(String)
+    case rootTooFull(String)
     case failed(String)
 
     public var message: String {
@@ -24,6 +25,8 @@ public enum FileOperationError: Error, Equatable, Sendable {
             return reason
         case .nameConflict(let name):
             return "同层已存在「\(name)」，请换一个名称"
+        case .rootTooFull(let reason):
+            return reason
         case .failed(let reason):
             return "操作失败：\(reason)"
         }
@@ -122,6 +125,12 @@ public struct FileOperator {
         }
 
         let siblings = (try? fileManager.contentsOfDirectory(atPath: directory.path)) ?? []
+        // 文档 §5 的根目录 30 项上限（B33）：导入与新建文件夹都拦了，
+        // 「移动到根目录」这条同层入口若不拦，上限就只是摆设。
+        if PathRelation.normalizedPath(directory) == PathRelation.normalizedPath(rootURL),
+           let violation = ImportLimits.validateRootItems(existing: siblings.count, adding: 1) {
+            throw FileOperationError.rootTooFull(violation.message)
+        }
         let split = FileNaming.split(url.lastPathComponent)
         let candidate = FileNaming.uniqueName(
             base: isDirectory(url) ? url.lastPathComponent : split.base,

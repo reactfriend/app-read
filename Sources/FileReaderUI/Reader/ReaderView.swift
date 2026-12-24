@@ -28,6 +28,10 @@ public struct ReaderView: View {
         case .pdf:
             PDFReaderView(fileURL: fileURL)
 
+        case .text:
+            // 文档 §9：TXT 走原生分页阅读（字号 / 主题 / 亮度 / 进度都跟随设置）
+            TXTReaderView(fileURL: fileURL)
+
         case .quickLook, .archive:
             // §8.1 的 P0：Office / TXT / 未知格式都交给系统 QuickLook。
             // ZIP 先用 QuickLook 只读查看包内列表，解压能力由后续 ZipBrowserView 承担。

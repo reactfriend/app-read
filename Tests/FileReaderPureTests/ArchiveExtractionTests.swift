@@ -64,4 +64,63 @@ final class ArchiveExtractionTests: XCTestCase {
         XCTAssertTrue(ArchiveExtraction.shouldRemoveOnFailure(createdDestination: true))
         XCTAssertFalse(ArchiveExtraction.shouldRemoveOnFailure(createdDestination: false))
     }
+
+    // MARK: - 解包计划（B35）
+
+    func testPlanDropsSystemJunkAndZipSlip() {
+        let plan = ArchiveExtraction.plan(entryPaths: [
+            .init(path: "__MACOSX/照片/._a.jpg"),
+            .init(path: "照片/._a.jpg"),
+            .init(path: "照片/.DS_Store"),
+            .init(path: "../逃逸.txt"),
+            .init(path: "照片/a.jpg")
+        ])
+        XCTAssertEqual(plan.entries.map(\.relativePath), ["a.jpg"])
+        XCTAssertEqual(plan.flattenedPrefix, "照片")
+        XCTAssertEqual(plan.dropped, 4)
+    }
+
+    func testPlanFlattensSingleTopLevelFolder() {
+        let plan = ArchiveExtraction.plan(entryPaths: [
+            .init(path: "资料/", isDirectory: true),
+            .init(path: "资料/a.txt"),
+            .init(path: "资料/子目录/", isDirectory: true),
+            .init(path: "资料/子目录/b.txt")
+        ])
+        XCTAssertEqual(plan.flattenedPrefix, "资料")
+        XCTAssertEqual(plan.entries.map(\.relativePath), ["a.txt", "子目录/b.txt"])
+        // 顶层目录自身的条目不落盘（它就是目标目录），算作被吃掉的一条
+        XCTAssertEqual(plan.dropped, 1)
+        XCTAssertEqual(plan.fileCount, 2)
+    }
+
+    func testPlanKeepsLayoutWhenRootHasLooseFiles() {
+        let plan = ArchiveExtraction.plan(entryPaths: [
+            .init(path: "readme.txt"),
+            .init(path: "照片/a.jpg")
+        ])
+        XCTAssertNil(plan.flattenedPrefix)
+        XCTAssertEqual(plan.entries.map(\.relativePath), ["readme.txt", "照片/a.jpg"])
+    }
+
+    func testPlanKeepsLayoutForSingleTopLevelFile() {
+        let plan = ArchiveExtraction.plan(entryPaths: [.init(path: "a.jpg")])
+        XCTAssertNil(plan.flattenedPrefix)
+        XCTAssertEqual(plan.entries.map(\.relativePath), ["a.jpg"])
+    }
+
+    func testPlanDropsSymlinksAndDuplicates() {
+        let plan = ArchiveExtraction.plan(entryPaths: [
+            .init(path: "a.txt"),
+            .init(path: "a.txt"),
+            .init(path: "link", isSymbolicLink: true)
+        ])
+        XCTAssertEqual(plan.entries.map(\.relativePath), ["a.txt"])
+        XCTAssertEqual(plan.dropped, 2)
+    }
+
+    func testPlanOnEmptyArchiveIsEmpty() {
+        let plan = ArchiveExtraction.plan(entryPaths: [.init(path: "__MACOSX/")])
+        XCTAssertTrue(plan.isEmpty)
+    }
 }

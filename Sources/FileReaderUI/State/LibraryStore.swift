@@ -449,10 +449,15 @@ public final class LibraryStore: @unchecked Sendable {
         case .archive, .book, .epub:
             // EPUB 正文在 zip 里，取文本要走引擎；全局搜索先只按文件名参与（全文检索列 P1）
             return nil
+        case .text:
+            // B19：纯文本走统一解码（UTF-8 / UTF-16 / GB18030），别再按 UTF-8 硬解成乱码
+            guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return nil }
+            return TextFileDecoder.decode(data.prefix(512 * 1024))
         case .quickLook:
+            // csv / json / html 这类仍在 QuickLook 里预览，但全局搜索也应当能命中它们的正文
             guard Self.plainTextExtensions.contains(url.pathExtension.lowercased()) else { return nil }
             guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return nil }
-            return String(decoding: data.prefix(512 * 1024), as: UTF8.self)
+            return TextFileDecoder.decode(data.prefix(512 * 1024))
         }
     }
 

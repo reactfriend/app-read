@@ -166,6 +166,53 @@ struct FileOperatorTests {
         #expect(FileManager.default.fileExists(atPath: file.path))
     }
 
+    /// B33：根目录 30 项上限只在导入路径上有效时，这一条「移动到根目录」就能把它绕开。
+    @Test func moveIntoFullRootIsRejected() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let folder = try makeFolder("归档", in: root)
+        let inside = try writeFile("doc.pdf", in: folder)
+        // 根目录已有 1 个文件夹，再补到 30 项
+        for index in 1..<ImportLimits.rootMaxItems {
+            try writeFile("f\(index).txt", in: root)
+        }
+
+        #expect(throws: FileOperationError.self) {
+            try FileOperator(rootURL: root).move(inside, into: root)
+        }
+        // 被拦下时文件必须原地不动
+        #expect(FileManager.default.fileExists(atPath: inside.path))
+    }
+
+    @Test func moveIntoRootStillWorksBelowLimit() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let folder = try makeFolder("归档", in: root)
+        let inside = try writeFile("doc.pdf", in: folder)
+
+        let moved = try FileOperator(rootURL: root).move(inside, into: root)
+        #expect(moved.deletingLastPathComponent().path == root.path)
+        #expect(moved.lastPathComponent == "doc.pdf")
+    }
+
+    /// 子文件夹没有项数上限，往文件夹里搬不该被根目录的 30 项挡住
+    @Test func moveIntoSubfolderIgnoresRootLimit() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let folder = try makeFolder("归档", in: root)
+        for index in 1..<ImportLimits.rootMaxItems {
+            try writeFile("f\(index).txt", in: root)
+        }
+        let inside = try makeFolder("子目录", in: folder)
+        let file = try writeFile("doc.pdf", in: root)
+
+        let moved = try FileOperator(rootURL: root).move(file, into: inside)
+        #expect(moved.deletingLastPathComponent().lastPathComponent == "子目录")
+    }
+
     // MARK: - 复制
 
     @Test func duplicateUsesCopySuffixThenIncrements() throws {

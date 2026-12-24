@@ -43,6 +43,9 @@ public struct PDFReaderView: View {
     @State private var initialPageIndex = 0
     /// 当前页：签名落在这一页；翻页时由 `onPageChanged` 同步
     @State private var currentPageIndex = 0
+    /// B20：点页码胶囊后弹一个系统输入框跳页（居中、键盘自动弹出，比底部卡片更好按）
+    @State private var showJumpPrompt = false
+    @State private var jumpDraft = ""
 
     /// 手绘模式（文档 §6.2）：开启后页面上的拖拽变成笔迹，不再滚动
     @State private var isInking = false
@@ -289,6 +292,14 @@ public struct PDFReaderView: View {
         } message: {
             Text("评论挂在选区末尾，随批注一起写回文件")
         }
+        .alert("跳转页码", isPresented: $showJumpPrompt) {
+            TextField("页码", text: $jumpDraft)
+                .keyboardType(.numberPad)
+            Button("取消", role: .cancel) { jumpDraft = "" }
+            Button("跳转") { commitJump() }
+        } message: {
+            Text("当前第 \(currentPageIndex + 1) 页，共 \(pageCount) 页。输入 1 到 \(pageCount) 之间的页码。")
+        }
         .confirmationDialog(exitTitle, isPresented: $showExitChoice, titleVisibility: .visible) {
             Button("保存并退出") { saveThenExit(controller) }
             Button("放弃修改", role: .destructive) { discardAndExit() }
@@ -380,6 +391,8 @@ public struct PDFReaderView: View {
             }
 
             Spacer(minLength: 0)
+
+            pageIndicator(palette: palette)
         }
         .padding(.horizontal, Tokens.Spacing.s)
         .frame(height: Tokens.toolbarHeight)
@@ -390,6 +403,39 @@ public struct PDFReaderView: View {
             Divider()
         }
         .transition(.move(edge: .bottom).combined(with: .opacity))
+    }
+
+    /// 页码胶囊（B20）：`3 / 12`，点一下可以跳页。
+    ///
+    /// 位置放在底部工具条右端而不是顶部中间：翻页是阅读里最高频的动作，
+    /// 顶部中间要抬手腕去够，工具条这一排本来就在拇指区。
+    /// 页数还没出来（0 页）时不显示，避免闪一个「1 / 0」。
+    @ViewBuilder
+    private func pageIndicator(palette: Tokens.Palette) -> some View {
+        let text = PageNavigator.label(currentIndex: currentPageIndex, pageCount: pageCount)
+        if !text.isEmpty {
+            Button {
+                jumpDraft = ""
+                showJumpPrompt = true
+            } label: {
+                Text(text)
+                    .font(Tokens.textStyle(.caption, weight: .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(palette.label)
+                    .padding(.horizontal, Tokens.Spacing.s)
+                    .frame(height: 28)
+                    .background(.regularMaterial, in: Capsule())
+                    .overlay(
+                        Capsule().strokeBorder(palette.separator.opacity(0.7), lineWidth: 0.5)
+                    )
+                    // 视觉上是 28pt 小胶囊，可点区域仍给满 44pt
+                    .frame(minWidth: Tokens.minHitTarget, minHeight: Tokens.minHitTarget)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("第 \(currentPageIndex + 1) 页，共 \(pageCount) 页")
+            .accessibilityHint("轻点输入页码跳转")
+        }
     }
 
     /// 顶部：返回（左）+ 保存 / 更多（右）。返回必须在，否则 fullScreenCover 里没有侧滑返回，用户会被困住。
@@ -507,6 +553,22 @@ public struct PDFReaderView: View {
     private func jumpTo(page index: Int) {
         guard let document, let page = document.page(at: index) else { return }
         jump = PDFJump(pageIndex: index, bounds: page.bounds(for: .mediaBox))
+    }
+
+    /// 跳页输入落地：越界 / 非数字只提示，不夹取。
+    /// 静默跳到最后一页会让人以为文件少了几页（`PageNavigator` 的约定）。
+    private func commitJump() {
+        let raw = jumpDraft
+        jumpDraft = ""
+        guard pageCount > 0,
+              let index = PageNavigator.index(fromUserInput: raw, pageCount: pageCount)
+        else {
+            notice = "请输入 1 到 \(max(pageCount, 1)) 之间的页码"
+            showToolbar = true
+            return
+        }
+        jumpTo(page: index)
+        showToolbar = true
     }
 
     /// 返回：有未保存批注才拦一下，否则直接退。

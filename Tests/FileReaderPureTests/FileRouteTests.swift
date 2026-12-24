@@ -20,10 +20,11 @@ struct FileRouteTests {
         }
     }
 
-    @Test func textGoesToQuickLookInV1() {
-        // P0 阶段 TXT 先走 QuickLook；TextKit 2 阅读器是 P1，换实现时改这里。
-        #expect(route("txt") == .quickLook)
-        #expect(route("md") == .quickLook)
+    @Test func textGoesToNativeTextReader() {
+        // B19：TXT 不再走 QuickLook，改原生分页阅读（字号 / 主题 / 进度才生效）
+        for ext in ["txt", "TXT", "text", "log", "md"] {
+            #expect(route(ext) == .text, "\(ext) 应进原生文本阅读器")
+        }
     }
 
     @Test func kindleFormatsAreUnsupported() {

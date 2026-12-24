@@ -1,0 +1,68 @@
+#if !os(macOS)
+import SwiftUI
+import UIKit
+import CoreText
+import FileReaderCore
+
+/// 纯文本正文的排版口径（文档 §10）：字号 12–32、字体三选、行距与段距来自设置。
+///
+/// 只在这里生成 `NSAttributedString`，分页（`TextPaginator`）与绘制（`TXTPageView`）
+/// 用的是同一份，避免「量的时候一套字体、画的时候另一套」导致跳字。
+enum TXTTextStyle {
+
+    /// 正文字体。衬线 / 圆体走 `UIFontDescriptor` 的设计族，取不到就退回系统字，
+    /// 不让字体缺失把正文变成空白。
+    static func font(for settings: ReaderSettings) -> UIFont {
+        let size = CGFloat(settings.fontSize)
+        let base = UIFont.systemFont(ofSize: size)
+        let design: UIFontDescriptor.SystemDesign
+        switch settings.fontFamily {
+        case .system:
+            return base
+        case .serif:
+            design = .serif
+        case .rounded:
+            design = .rounded
+        }
+        guard let descriptor = base.fontDescriptor.withDesign(design) else { return base }
+        return UIFont(descriptor: descriptor, size: size)
+    }
+
+    /// 段距：设置里是「一行字高的倍数」，换回 pt 交给 CoreText。
+    static func paragraphStyle(for settings: ReaderSettings) -> NSParagraphStyle {
+        let style = NSMutableParagraphStyle()
+        let fontSize = CGFloat(settings.fontSize)
+        // 行距是行高倍数的「额外部分」：1.6 倍行高 ≈ 额外 0.6 行
+        style.lineSpacing = max(fontSize * (settings.lineHeight - 1), 0)
+        style.paragraphSpacing = max(fontSize * settings.paragraphSpacing, 0)
+        // 段落不首行缩进：TXT 原文的空格/制表符保留，界面不额外造缩进
+        style.alignment = .natural
+        style.lineBreakMode = .byWordWrapping
+        return style
+    }
+
+    /// 正文富文本。`color` 由阅读主题给（浅色黑字 / 深色浅字 / 羊皮纸棕字）。
+    static func attributed(text: String, settings: ReaderSettings, color: UIColor) -> NSAttributedString {
+        NSAttributedString(
+            string: text,
+            attributes: [
+                .font: font(for: settings),
+                .foregroundColor: color,
+                .paragraphStyle: paragraphStyle(for: settings),
+                // CoreText 直接读 kCTKern；不设就是 0，写出来是为了让默认行为显式
+                .kern: 0
+            ]
+        )
+    }
+
+    /// 单页可用区域：整块画布扣掉左右页边距与上下安全留白。
+    static func pageSize(canvas: CGSize, settings: ReaderSettings) -> CGSize {
+        let horizontal = CGFloat(settings.margin.horizontalInset) * 2
+        let vertical = Tokens.Spacing.xl * 2
+        return CGSize(
+            width: max(canvas.width - horizontal, 1),
+            height: max(canvas.height - vertical, 1)
+        )
+    }
+}
+#endif

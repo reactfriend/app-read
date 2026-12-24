@@ -7,7 +7,9 @@ import Foundation
 public enum FileRoute: String, Equatable, Sendable {
     /// PDFKit 闭环：阅读 + 批注。
     case pdf
-    /// QuickLook 预览（Office、TXT、未知格式兜底），§8.1 的 P0。
+    /// 纯文本（TXT / 日志 / Markdown 源码）：原生分页阅读（文档 §9），不再走 QuickLook。
+    case text
+    /// QuickLook 预览（Office、未知格式兜底），§8.1 的 P0。
     case quickLook
     /// ZIP：V1.0 先用 QuickLook 只读浏览包内列表，解压能力留给 ZipBrowserView。
     case archive
@@ -25,6 +27,10 @@ public extension FileRoute {
         switch raw {
         case "pdf":
             return .pdf
+        case "txt", "text", "log", "md":
+            // 文档 §9：TXT 要字号、主题、进度，所以走原生阅读器。
+            // Markdown / 日志本质也是纯文本，按源码显示比 QuickLook 只能看不能调更好用。
+            return .text
         case "epub":
             return .epub
         case "mobi", "azw", "azw3", "fb2":

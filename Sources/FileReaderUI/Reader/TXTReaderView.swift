@@ -1,0 +1,426 @@
+#if !os(macOS)
+import SwiftUI
+import SwiftData
+import UIKit
+import FileReaderCore
+
+/// 纯文本阅读器（文档 §9、§10）：原生分页 + 字号/字体/主题/页边距/亮度 + 续读 + 搜索 + 书签。
+///
+/// 与 PDF 阅读器共用同一套口径：
+/// - 工具条整条按需插入，不做「常驻 + 改透明度」；
+/// - 页码胶囊在底部工具条右端（拇指区），点一下跳页；
+/// - 二级面板一律整页打开，不从底部升卡片；
+/// - 只有真的渲染出正文才记「最近阅读」。
+public struct TXTReaderView: View {
+
+    public let fileURL: URL
+
+    /// 超过这个字符量就不一次性分页，给明确提示而不是转圈到天荒地老。
+    /// 20 万汉字 ≈ 一本 300 页的书，正文阅读够用；再大更适合导入后搜索/摘录。
+    private static let maxCharacters = 200_000
+
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.modelContext) private var modelContext
+    @Environment(SettingsStore.self) private var settingsStore
+
+    @State private var session: ReaderSessionStore?
+    @State private var settings: ReaderSettings?
+    @State private var text: String?
+    @State private var loadError: String?
+    @State private var isTooLarge = false
+
+    /// 整篇富文本：分页与绘制共用这一份，断行才不会两边不一致
+    @State private var attributed: NSAttributedString?
+    @State private var pageRanges: [NSRange] = []
+    @State private var currentPage = 0
+
+    /// 最近一次量到的可用页面积：改字号/字体/页边距时按它重排，不必再读 GeometryReader
+    @State private var lastPageSize: CGSize = .zero
+
+    @State private var showToolbar = true
+    @State private var showSettings = false
+    @State private var showFind = false
+    @State private var showBookmarks = false
+    @State private var showJumpPrompt = false
+    @State private var jumpDraft = ""
+    @State private var notice: String?
+    @State private var brightness = BrightnessController()
+    @State private var bookmarks = BookmarkStore(indexURL: BookmarkStore.defaultIndexURL())
+
+    public init(fileURL: URL) {
+        self.fileURL = fileURL
+    }
+
+    public var body: some View {
+        Group {
+            if let loadError {
+                FREmptyState(
+                    title: "无法打开",
+                    systemImage: "doc.questionmark",
+                    message: loadError
+                )
+            } else if isTooLarge {
+                FREmptyState(
+                    title: "文件太大",
+                    systemImage: "doc.text.magnifyingglass",
+                    message: "这份文本超过 \(Self.maxCharacters / 10_000) 万字，分页阅读会很慢。可以先用搜索定位，或用系统的快速预览打开。"
+                )
+            } else if text == nil {
+                // 解析中：只放进度，不把 loading 当错误态
+                FRLoadingView(title: "正在打开…")
+            } else {
+                reader
+            }
+        }
+        .background(palette.surface.ignoresSafeArea())
+        .statusBarHidden(true)
+        .task { load() }
+        .onDisappear { brightness.restore() }
+        .onChange(of: settings?.brightness) { _, value in
+            if let value { brightness.apply(value) }
+        }
+        .onAppear {
+            if let value = settings?.brightness { brightness.apply(value) }
+        }
+    }
+
+    private var palette: Tokens.Palette {
+        Tokens.palette(for: settings?.theme ?? .light)
+    }
+
+    // MARK: - 主体
+
+    private var reader: some View {
+        GeometryReader { proxy in
+            let pageSize = TXTTextStyle.pageSize(
+                canvas: proxy.size,
+                settings: settings ?? ReaderSettings()
+            )
+            ZStack(alignment: .bottom) {
+                if let attributed {
+                    TXTPageView(attributed: attributed, pageRange: currentRange)
+                        .padding(.horizontal, (settings?.margin.horizontalInset).map { CGFloat($0) } ?? 20)
+                        .padding(.vertical, Tokens.Spacing.xl)
+                        .background(palette.surface)
+                        .contentShape(Rectangle())
+                        // 点按分三块：左侧上一页、右侧下一页、中间唤/收工具条。
+                        // 翻页放在两侧拇指最容易到的位置，中间留给「藏起工具条」这种低频动作。
+                        .gesture(
+                            SpatialTapGesture()
+                                .onEnded { value in handleTap(x: value.location.x, width: proxy.size.width) }
+                        )
+                        // 横向滑动翻页：比点两侧更顺手，也不和点按冲突（有最小距离）
+                        .gesture(
+                            DragGesture(minimumDistance: 40)
+                                .onEnded { value in
+                                    guard abs(value.translation.width) > abs(value.translation.height) else { return }
+                                    if value.translation.width < 0 { turnPage(by: 1) } else { turnPage(by: -1) }
+                                }
+                        )
+                        .onChange(of: pageSize) { _, newValue in
+                            canvasDidResize(newValue)
+                        }
+                        .onChange(of: settings?.fontSize) { _, _ in repaginateNow() }
+                        .onChange(of: settings?.fontFamily) { _, _ in repaginateNow() }
+                        .onChange(of: settings?.margin) { _, _ in repaginateNow() }
+                        .onAppear {
+                            // 首次进入：画布刚量出来，先记尺寸再分页
+                            canvasDidResize(pageSize)
+                        }
+                }
+
+                if showToolbar {
+                    toolbar
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .overlay(alignment: .top) {
+                if showToolbar {
+                    topChrome
+                        .transition(.opacity)
+                }
+            }
+        }
+        .ignoresSafeArea(edges: .bottom)
+        .fullScreenCover(isPresented: $showSettings) {
+            NavigationStack {
+                ScrollView {
+                    ReaderSettingsPanel(settings: settingsBinding)
+                        .padding(Tokens.Spacing.l)
+                }
+                .navigationTitle("字号与版式")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("完成") { showSettings = false }
+                    }
+                }
+            }
+        }
+        .fullScreenCover(isPresented: $showFind) {
+            TXTFindPanel(text: text ?? "", pageRanges: pageRanges) { page in
+                goTo(page: page)
+            }
+        }
+        .fullScreenCover(isPresented: $showBookmarks) {
+            BookmarkPanel(
+                pages: bookmarks.pages(for: bookmarkKey),
+                currentPage: currentPage,
+                onJump: { page in goTo(page: page) },
+                onRemove: { page in bookmarks.remove(page: page, for: bookmarkKey) },
+                onToggleCurrent: {
+                    toggleBookmarkCurrentPage()
+                    return bookmarks.pages(for: bookmarkKey)
+                }
+            )
+        }
+        .alert("跳转页码", isPresented: $showJumpPrompt) {
+            TextField("页码", text: $jumpDraft)
+                .keyboardType(.numberPad)
+            Button("取消", role: .cancel) { jumpDraft = "" }
+            Button("跳转") { commitJump() }
+        } message: {
+            Text("当前第 \(currentPage + 1) 页，共 \(pageRanges.count) 页。输入 1 到 \(pageRanges.count) 之间的页码。")
+        }
+        .notice($notice)
+    }
+
+    private var currentRange: NSRange {
+        guard pageRanges.indices.contains(currentPage) else {
+            return NSRange(location: 0, length: 0)
+        }
+        return pageRanges[currentPage]
+    }
+
+    // MARK: - 顶部 / 底部
+
+    private var topChrome: some View {
+        HStack(spacing: Tokens.Spacing.s) {
+            Button {
+                dismiss()
+            } label: {
+                Image(systemName: "chevron.left")
+                    .font(Tokens.textStyle(.body, weight: .semibold))
+                    .foregroundStyle(palette.label)
+                    .frame(width: Tokens.minHitTarget, height: Tokens.minHitTarget)
+                    .background(.regularMaterial, in: Circle())
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("返回")
+
+            Spacer(minLength: 0)
+
+            Text(fileURL.lastPathComponent)
+                .font(Tokens.textStyle(.footnote))
+                .foregroundStyle(palette.secondaryLabel)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .padding(.horizontal, Tokens.Spacing.s)
+                .frame(maxWidth: 200)
+        }
+        .padding(.horizontal, Tokens.Spacing.m)
+        .padding(.top, Tokens.Spacing.xs)
+    }
+
+    private var toolbar: some View {
+        HStack(spacing: Tokens.Spacing.xxs) {
+            toolbarButton("字号大小", systemImage: "textformat.size") { showSettings = true }
+            toolbarButton("搜索", systemImage: "magnifyingglass") { showFind = true }
+
+            let marked = bookmarks.isBookmarked(page: currentPage, for: bookmarkKey)
+            toolbarButton(
+                marked ? "书签（当前页已加）" : "书签",
+                systemImage: marked ? "bookmark.fill" : "bookmark"
+            ) {
+                showBookmarks = true
+            }
+
+            Spacer(minLength: 0)
+
+            pageIndicator
+        }
+        .padding(.horizontal, Tokens.Spacing.s)
+        .frame(height: Tokens.toolbarHeight)
+        .frame(maxWidth: .infinity)
+        .foregroundStyle(palette.label)
+        .background(.regularMaterial)
+        .overlay(alignment: .top) { Divider() }
+        .transition(.move(edge: .bottom).combined(with: .opacity))
+    }
+
+    /// 页码胶囊放在工具条右端：翻页是阅读里最高频的动作，得留在拇指区。
+    @ViewBuilder
+    private var pageIndicator: some View {
+        let label = PageNavigator.label(currentIndex: currentPage, pageCount: pageRanges.count)
+        if !label.isEmpty {
+            Button {
+                jumpDraft = ""
+                showJumpPrompt = true
+            } label: {
+                Text(label)
+                    .font(Tokens.textStyle(.caption, weight: .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(palette.label)
+                    .padding(.horizontal, Tokens.Spacing.s)
+                    .frame(height: 28)
+                    .background(.regularMaterial, in: Capsule())
+                    .overlay(Capsule().strokeBorder(palette.separator.opacity(0.7), lineWidth: 0.5))
+                    .frame(minWidth: Tokens.minHitTarget, minHeight: Tokens.minHitTarget)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("第 \(currentPage + 1) 页，共 \(pageRanges.count) 页")
+            .accessibilityHint("轻点输入页码跳转")
+        }
+    }
+
+    private func toolbarButton(
+        _ label: String,
+        systemImage: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .font(Tokens.textStyle(.body))
+                .frame(width: Tokens.minHitTarget, height: Tokens.minHitTarget)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+    }
+
+    // MARK: - 交互
+
+    private func handleTap(x: CGFloat, width: CGFloat) {
+        guard width > 0 else { return }
+        if x < width / 3 {
+            turnPage(by: -1)
+        } else if x > width * 2 / 3 {
+            turnPage(by: 1)
+        } else {
+            withAnimation(.easeInOut(duration: 0.18)) { showToolbar.toggle() }
+        }
+    }
+
+    private func turnPage(by delta: Int) {
+        let target = currentPage + delta
+        guard pageRanges.indices.contains(target) else {
+            notice = delta > 0 ? "已经是最后一页" : "已经是第一页"
+            return
+        }
+        goTo(page: target)
+    }
+
+    private func goTo(page: Int, announce: Bool = false) {
+        guard pageRanges.indices.contains(page) else { return }
+        currentPage = page
+        recordProgress()
+        // 真的翻过去了才把工具条露出来：用户刚手动跳页，需要看到页码与书签状态
+        if announce { showToolbar = true }
+    }
+
+    private func commitJump() {
+        let raw = jumpDraft
+        jumpDraft = ""
+        guard let index = PageNavigator.index(fromUserInput: raw, pageCount: pageRanges.count) else {
+            notice = "请输入 1 到 \(max(pageRanges.count, 1)) 之间的页码"
+            return
+        }
+        goTo(page: index, announce: true)
+    }
+
+    private func toggleBookmarkCurrentPage() {
+        let now = bookmarks.toggle(page: currentPage, for: bookmarkKey)
+        showToolbar = true
+        notice = now ? "已加书签：第 \(currentPage + 1) 页" : "已移除书签：第 \(currentPage + 1) 页"
+    }
+
+    /// 书签键：库内相对路径，改名/移动后仍能对上（`BookmarkStore` 自己搬键）
+    private var bookmarkKey: String {
+        let relative = settingsStore.relativePath(of: fileURL)
+        return relative.isEmpty ? fileURL.lastPathComponent : relative
+    }
+
+    private var settingsBinding: Binding<ReaderSettings> {
+        Binding(
+            get: { settings ?? ReaderSettings() },
+            set: { newValue in
+                settings = newValue
+                settingsStore.setOverride(for: fileURL, settings: newValue)
+            }
+        )
+    }
+
+    // MARK: - 载入 / 分页 / 进度
+
+    private func load() {
+        let store = ReaderSessionStore(context: modelContext)
+        session = store
+
+        let loaded = settingsStore.settings(for: fileURL)
+        settings = loaded
+
+        guard let raw = TextFileDecoder.text(at: fileURL) else {
+            loadError = "这份文件读不出来，可能编码不支持或内容已损坏"
+            return
+        }
+        guard raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false else {
+            loadError = "这是一份空文件"
+            return
+        }
+        guard raw.count <= Self.maxCharacters else {
+            isTooLarge = true
+            return
+        }
+
+        text = raw
+        // 续读：先把页码夹到合法范围，等分页出来再落到 `currentPage`
+        currentPage = max(store.progress(for: fileURL)?.pageIndex ?? 0, 0)
+        repaginateNow()
+    }
+
+    /// 用当前设置与画布尺寸重排；尺寸还没量出来就等 `onChange`。
+    private func repaginateNow() {
+        guard lastPageSize.width > 1, lastPageSize.height > 1 else { return }
+        repaginate(pageSize: lastPageSize)
+    }
+
+    /// 画布尺寸变化（首帧 / 旋转 / 分屏）：记下可用页面积，再按新尺寸重排。
+    private func canvasDidResize(_ size: CGSize) {
+        guard size.width > 1, size.height > 1 else { return }
+        guard size != lastPageSize else { return }
+        lastPageSize = size
+        repaginate(pageSize: size)
+    }
+
+    private func repaginate(pageSize: CGSize) {
+        guard let text, let settings else { return }
+        guard pageSize.width > 1, pageSize.height > 1 else { return }
+
+        // 每次重排都重新造富文本：字号/字体/主题都可能变
+        let attributed = TXTTextStyle.attributed(
+            text: text,
+            settings: settings,
+            color: UIColor(palette.ink)
+        )
+        let ranges = TextPaginator.pageRanges(attributed: attributed, pageSize: pageSize)
+
+        self.attributed = attributed
+        self.pageRanges = ranges
+        self.currentPage = PageNavigator.clamp(currentPage, pageCount: ranges.count)
+
+        // 真正渲染成功才记「最近阅读」（用户的要求：没渲染出来就不记）
+        session?.markOpened(fileURL: fileURL, pageIndex: currentPage, pageCount: ranges.count)
+    }
+
+    private func recordProgress() {
+        session?.updateProgress(
+            fileURL: fileURL,
+            pageIndex: currentPage,
+            pageCount: pageRanges.count
+        )
+    }
+}
+#endif

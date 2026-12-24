@@ -59,6 +59,8 @@ public enum FileItemInfoLoader {
         switch FileRoute.resolve(for: url) {
         case .pdf:
             return "PDF 文档"
+        case .text:
+            return textDescription(for: url.pathExtension.lowercased())
         case .quickLook:
             return quickLookDescription(for: url.pathExtension.lowercased())
         case .archive:
@@ -67,6 +69,15 @@ public enum FileItemInfoLoader {
             return "EPUB 电子书"
         case .book:
             return "电子书"
+        }
+    }
+
+    private static func textDescription(for ext: String) -> String {
+        switch ext {
+        case "txt": return "纯文本"
+        case "md", "markdown": return "Markdown 文本"
+        case "log": return "日志文本"
+        default: return "纯文本"
         }
     }
 

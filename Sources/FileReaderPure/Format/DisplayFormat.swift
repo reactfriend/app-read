@@ -6,8 +6,9 @@ import Foundation
 /// 各写一套就会出现「列表 22/12/2026、信息面板 2026年12月22日」这种不一致。
 ///
 /// - 日期：`yyyy-MM-dd`，处处一致、只到天，不显示时分秒（需求：日期不要精确到时分秒）。
-/// - 体积：只用 `KB` / `MB` / `G` 三个单位（1024 进制，与「文件」显示一致），
-///   个位数保留一位小数（`1.2 MB`），两位数以上取整（`12 MB`），避免 `1.0 KB` 这类噪声。
+/// - 体积：不足 1 KB 直接用字节（`559 B`）；再往上是 `KB` / `MB` / `G` 三个单位
+///   （1024 进制，与「文件」显示一致），个位数保留一位小数（`1.2 MB`），
+///   两位数以上取整（`12 MB`），避免 `1.0 KB` 这类噪声。
 public enum DisplayFormat {
 
     // MARK: - 日期
@@ -52,6 +53,10 @@ public enum DisplayFormat {
     public static func byteSize(_ bytes: Int64) -> String {
         let kb = 1024.0
         let count = max(Double(bytes), 0)
+
+        // 不足 1 KB 直接给字节：`0.5 KB` 看不出是 512 B 还是 559 B，
+        // 而小文件恰恰是用户会去核对体积的那一类（空笔记、签名戳）。
+        if count < kb { return "\(Int64(max(bytes, 0))) B" }
 
         let value: Double
         let unit: String

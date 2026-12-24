@@ -244,6 +244,12 @@ public struct TrashStore {
         }
 
         let siblings = (try? fileManager.contentsOfDirectory(atPath: directory.path)) ?? []
+        // 回落到根目录这一条同样受根目录 30 项上限约束（B33）：越过上限会让文件铺满一屏。
+        // 原父级还在时不校验——子文件夹没有项数上限。
+        if fellBackToRoot,
+           let violation = ImportLimits.validateRootItems(existing: siblings.count, adding: 1) {
+            throw TrashError.restoreFailed("原文件夹已不存在，只能恢复到根目录；" + violation.message + "，归档后再恢复")
+        }
         // 文件夹名可能含点（如「v1.2 资料」），不能按扩展名拆，否则名字会被截断
         let base: String
         let pathExtension: String?

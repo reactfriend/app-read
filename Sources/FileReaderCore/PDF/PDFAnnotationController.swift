@@ -350,13 +350,28 @@ public final class PDFAnnotationController {
             throw PDFAnnotationError.writeBackUnsupportedEncrypted
         }
 
+        // 隐藏态是用户的选择（B21）：序列化前必须展开，但写完要按原状态收回去，
+        // 否则「习惯隐藏批注看书」的读者每次保存退出再进来，页面又是满屏高亮。
+        let wasHidden = !isAnnotationDisplayEnabled
+
         restoreHiddenAnnotations()
         isAnnotationDisplayEnabled = true
 
         // 自绘注释换了身份再序列化，写完必须换回来：屏幕上的绘制仍靠子类的 `draw`，
         // 文件里留下的才是带外观流的图片注释。
-        let flattened = try flattenSelfDrawnAnnotations()
-        defer { revertFlatten(flattened) }
+        let flattened: [FlattenRecord]
+        do {
+            flattened = try flattenSelfDrawnAnnotations()
+        } catch {
+            if wasHidden { setAnnotationsHidden(true) }
+            throw error
+        }
+        // 顺序不能换：先把注释换回自绘子类，再按原状态隐藏，
+        // 否则隐藏摘走的是压平后的 stamp，重开后那条笔迹既不是 ink 也没有 AP。
+        defer {
+            revertFlatten(flattened)
+            if wasHidden { setAnnotationsHidden(true) }
+        }
 
         let expected = annotationCount
         guard let data = document.dataRepresentation() else {

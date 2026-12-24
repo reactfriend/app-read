@@ -42,6 +42,11 @@ public enum ArchiveService {
 
     /// 解包到 `destination`（已存在则解进已有目录）。
     /// 失败或取消时只回收本次新建的目标目录，并把原因原样抛给调用方。
+    ///
+    /// 逐条解包而不是 `unzipItem`（BUG清单 B35）：条目路径必须先过纯层的安全规则
+    /// （zip-slip、`__MACOSX`、资源叉、软链接），再从「所有条目是否同处一个顶层目录」
+    /// 决定压平——`unzipItem` 把包结构原样铺开，两条都做不到，
+    /// 于是 `ArchiveExtraction.safeRelativePath` / `isSkippable` 长期是死代码。
     public static func unzip(
         archive: URL,
         into destination: URL,
@@ -54,8 +59,47 @@ public enum ArchiveService {
         }
 
         do {
-            // ZIPFoundation 3.x（Readium fork）的解包入口是 async 的
-            try await fileManager.unzipItem(at: archive, to: destination, progress: progress?.progress)
+            let zip = try await Archive(url: archive, accessMode: .read)
+            let rawEntries = try await zip.entries()
+            var bySource: [String: Archive.Entry] = [:]
+            var raws: [ArchiveExtraction.RawEntry] = []
+            for entry in rawEntries {
+                if bySource[entry.path] == nil { bySource[entry.path] = entry }
+                raws.append(
+                    ArchiveExtraction.RawEntry(
+                        path: entry.path,
+                        isDirectory: entry.type == .directory,
+                        isSymbolicLink: entry.type == .symlink
+                    )
+                )
+            }
+
+            let plan = ArchiveExtraction.plan(entryPaths: raws)
+            guard !plan.isEmpty else { throw ArchiveError.noExtractableEntry }
+
+            let box = progress ?? makeProgress()
+            box.progress.totalUnitCount = Int64(plan.entries.count)
+            var completed: Int64 = 0
+
+            for planned in plan.entries {
+                if box.isCancelled { throw Archive.ArchiveError.cancelledOperation }
+                let target = destination.appendingPathComponent(planned.relativePath, isDirectory: planned.isDirectory)
+                if planned.isDirectory {
+                    try fileManager.createDirectory(at: target, withIntermediateDirectories: true)
+                } else if let entry = bySource[planned.source] {
+                    // 同名已存在（半截失败后重试）时先删掉，否则 extract 会抛 fileWriteFileExists
+                    if fileManager.fileExists(atPath: target.path) {
+                        try fileManager.removeItem(at: target)
+                    }
+                    try fileManager.createDirectory(
+                        at: target.deletingLastPathComponent(),
+                        withIntermediateDirectories: true
+                    )
+                    _ = try await zip.extract(entry, to: target)
+                }
+                completed += 1
+                box.progress.completedUnitCount = completed
+            }
         } catch {
             if ArchiveExtraction.shouldRemoveOnFailure(createdDestination: !existed) {
                 try? fileManager.removeItem(at: destination)
@@ -71,6 +115,19 @@ public enum ArchiveService {
             return archiveError == .cancelledOperation
         }
         return false
+    }
+
+    /// 解包层自己的错误，和 ZIPFoundation 的错误分开，UI 可分别给文案。
+    public enum ArchiveError: Error, LocalizedError, Equatable, Sendable {
+        /// 包里没有任何可以安全落盘的条目（全是系统垃圾文件或全被安全规则拦下）
+        case noExtractableEntry
+
+        public var errorDescription: String? {
+            switch self {
+            case .noExtractableEntry:
+                return "压缩包里没有可解出的文件"
+            }
+        }
     }
 }
 #endif

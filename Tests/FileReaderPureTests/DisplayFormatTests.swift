@@ -6,12 +6,18 @@ import XCTest
 final class DisplayFormatTests: XCTestCase {
 
     func testByteSizeStaysInKilobytesBelowOneMegabyte() {
-        XCTAssertEqual(DisplayFormat.byteSize(0), "0.0 KB")
-        XCTAssertEqual(DisplayFormat.byteSize(559), "0.5 KB")
         XCTAssertEqual(DisplayFormat.byteSize(1024), "1.0 KB")
         XCTAssertEqual(DisplayFormat.byteSize(1024 * 9), "9.0 KB")
         // 两位数起取整，不出现 559.0
         XCTAssertEqual(DisplayFormat.byteSize(1024 * 559), "559 KB")
+    }
+
+    /// 不足 1 KB 直接给字节：`0.5 KB` 看不出是 512 B 还是 559 B，而小文件正是用户会去核对体积的那类
+    func testByteSizeShowsBytesUnderOneKilobyte() {
+        XCTAssertEqual(DisplayFormat.byteSize(0), "0 B")
+        XCTAssertEqual(DisplayFormat.byteSize(559), "559 B")
+        XCTAssertEqual(DisplayFormat.byteSize(1023), "1023 B")
+        XCTAssertEqual(DisplayFormat.byteSize(1024), "1.0 KB")
     }
 
     func testByteSizePromotesToMegabyteAndGigabyte() {
@@ -23,7 +29,7 @@ final class DisplayFormatTests: XCTestCase {
     }
 
     func testByteSizeTreatsNegativeAsZero() {
-        XCTAssertEqual(DisplayFormat.byteSize(-1), "0.0 KB")
+        XCTAssertEqual(DisplayFormat.byteSize(-1), "0 B")
     }
 
     func testDateUsesYearMonthDayWithoutTime() {

@@ -121,6 +121,47 @@ final class FileReaderUITests: XCTestCase {
 
         back.tap()
 
+        // 2c. TXT：原生分页阅读（B19）——页码胶囊、点右侧翻页、跳页回来
+        sleep(1)
+        let txt = app.staticTexts["示例笔记.txt"].firstMatch
+        XCTAssertTrue(txt.waitForExistence(timeout: 10), "列表里没有 示例笔记.txt\n\(app.debugDescription)")
+        txt.tap()
+        sleep(2)
+
+        let pageOne = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "第 1 页，共")).firstMatch
+        XCTAssertTrue(
+            waitHittable(pageOne, timeout: 10),
+            "TXT 阅读器没有「第 1 页，共 N 页」页码胶囊\n\(app.debugDescription)"
+        )
+        shot(app, "03h-文本阅读器")
+
+        // 点右侧三分之一：翻到下一页。种子文本 80 段，绝不止一页
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+        sleep(1)
+        let pageTwo = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "第 2 页，共")).firstMatch
+        XCTAssertTrue(
+            pageTwo.waitForExistence(timeout: 5),
+            "点右侧没有翻到第 2 页\n\(app.debugDescription)"
+        )
+        shot(app, "03i-文本阅读器第2页")
+
+        // 点页码胶囊跳回第 1 页：输入 1 → 跳转
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "第 2 页，共")).firstMatch.tap()
+        let jumpField = app.alerts.textFields.firstMatch
+        XCTAssertTrue(jumpField.waitForExistence(timeout: 5), "点页码胶囊没弹出跳页输入框\n\(app.debugDescription)")
+        jumpField.tap()
+        jumpField.typeText("1")
+        app.alerts.buttons["跳转"].firstMatch.tap()
+        sleep(1)
+        XCTAssertTrue(
+            waitHittable(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "第 1 页，共")).firstMatch, timeout: 5),
+            "跳页后页码没回到第 1 页\n\(app.debugDescription)"
+        )
+        shot(app, "03j-文本阅读器跳页回第1页")
+
+        app.buttons["返回"].firstMatch.tap()
+        sleep(1)
+
         // 3. 回列表：居中「新增」弹窗 → 新增文件（需求第 6 条）
         XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 10), "没回到文件列表")
         let add = app.buttons["新增"]

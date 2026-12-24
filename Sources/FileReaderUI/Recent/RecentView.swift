@@ -26,6 +26,7 @@ public struct RecentView: View {
     }
 
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.scenePhase) private var scenePhase
 
     @State private var rows: [Row] = []
     @State private var openedFile: OpenedFile?
@@ -74,10 +75,14 @@ public struct RecentView: View {
             } message: {
                 Text("只清记录，不动文件本身")
             }
-            .task { reload() }
-            .refreshable { reload() }
+            .task { refreshFromDisk() }
+            .refreshable { refreshFromDisk() }
+            // B22：回到前台也可能刚被「文件」App / iCloud 删过，重新对账一次
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active { refreshFromDisk() }
+            }
             .onChange(of: openedFile == nil) { _, closed in
-                if closed { reload() }
+                if closed { refreshFromDisk() }
             }
             .fullScreenCover(item: $openedFile) { item in
                 ReaderView(fileURL: item.id)
@@ -116,11 +121,33 @@ public struct RecentView: View {
         case .archive: return "doc.zipper"
         case .epub: return "book"
         case .book: return "book.closed"
+        case .text: return "doc.plaintext"
         case .quickLook: return "doc.text"
         }
     }
 
     // MARK: - 数据
+
+    /// B22：先对账再读列表。
+    ///
+    /// 只读持久化记录的话，App 在后台时被「文件」App 或 iCloud 删掉的文件会一直挂在最近阅读里，
+    /// 点进去才报「不存在」——那是一次白点。对账前把回收站里仍可恢复的路径保住（B04），
+    /// 否则「删了再恢复」会连读到第几页一起丢掉。
+    private func refreshFromDisk() {
+        let documents = documentsURL
+        let restorable = TrashStore(rootURL: documents).load().map {
+            PersistenceCascade.PreservedPath(
+                relativePath: $0.originalRelativePath,
+                isDirectory: $0.isDirectory
+            )
+        }
+        _ = PersistenceCascade.reconcile(
+            rootURL: documents,
+            context: modelContext,
+            preserving: restorable
+        )
+        reload()
+    }
 
     private func reload() {
         var descriptor = FetchDescriptor<RecentFile>(
