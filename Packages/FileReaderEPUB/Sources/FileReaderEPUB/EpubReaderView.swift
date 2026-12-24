@@ -27,9 +27,17 @@ public struct EpubReaderView: View {
 
     @State private var showSettings = false
     @State private var showTOC = false
+    @State private var showSearch = false
+    @State private var showBookmarks = false
     /// 工具条默认展开：一进来就有「返回」，避免点不中页面时被困在阅读器里
     @State private var showToolbar = true
     @State private var notice: String?
+    /// 搜索面板的结果与错误（面板自己持有查询词，模型只负责取结果）
+    @State private var searchHits: [EpubReaderModel.SearchHit] = []
+    @State private var searchFailure: String?
+    @State private var isSearching = false
+    @State private var searchQuery = ""
+    @State private var searchTask: Task<Void, Never>?
 
     public init(fileURL: URL) {
         self.fileURL = fileURL
@@ -51,8 +59,8 @@ public struct EpubReaderView: View {
                 if let navigator = model.navigator {
                     EpubNavigatorView(
                         navigator: navigator,
-                        onLocationChange: { location in
-                            model.note(location: location)
+                        onLocationChange: { location, chapterTitle in
+                            model.note(location: location, chapterTitle: chapterTitle)
                         },
                         onError: { message in
                             notice = message
@@ -115,6 +123,12 @@ public struct EpubReaderView: View {
         .fullScreenCover(isPresented: $showTOC) {
             tocSheet
         }
+        .fullScreenCover(isPresented: $showSearch) {
+            searchSheet
+        }
+        .fullScreenCover(isPresented: $showBookmarks) {
+            bookmarksSheet
+        }
     }
 
     // MARK: - 点击切换工具条
@@ -160,6 +174,20 @@ public struct EpubReaderView: View {
                 chromeButton("字号大小", systemImage: "textformat.size") { showSettings = true }
                 chromeButton("目录", systemImage: "list.bullet") { showTOC = true }
                     .disabled(model.toc.isEmpty)
+                chromeButton("搜索", systemImage: "magnifyingglass") { showSearch = true }
+                // 书签：已加是实心，未加是空心——同一位置只可能有一种状态，图标直接说清楚
+                chromeButton(
+                    model.isCurrentBookmarked ? "取消书签" : "加书签",
+                    systemImage: model.isCurrentBookmarked ? "bookmark.fill" : "bookmark"
+                ) {
+                    let on = model.toggleBookmark()
+                    flash(on ? "已加书签" : "已取消书签")
+                }
+                chromeButton(
+                    "书签列表",
+                    systemImage: "bookmark.circle",
+                    isEnabled: !model.bookmarks.isEmpty
+                ) { showBookmarks = true }
                 Spacer(minLength: 0)
                 Text(model.title.isEmpty ? fileURL.lastPathComponent : model.title)
                     .font(Tokens.textStyle(.caption))
@@ -177,17 +205,24 @@ public struct EpubReaderView: View {
     private func chromeButton(
         _ label: String,
         systemImage: String,
+        isEnabled: Bool = true,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
             Image(systemName: systemImage)
                 .font(Tokens.textStyle(.body))
-                .foregroundStyle(Tokens.UI.label)
+                .foregroundStyle(isEnabled ? Tokens.UI.label : Tokens.UI.secondaryLabel)
                 .frame(width: Tokens.minHitTarget, height: Tokens.minHitTarget)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .disabled(!isEnabled)
         .accessibilityLabel(label)
+    }
+
+    /// 一次性提示（3 秒自动消失），复用底部那条胶囊，不额外弹窗打断阅读。
+    private func flash(_ message: String) {
+        notice = message
     }
 
     private var tocSheet: some View {
@@ -222,6 +257,129 @@ public struct EpubReaderView: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("完成") { showTOC = false }
+                }
+            }
+        }
+    }
+
+    /// 搜索面板：整页打开（不从底部升卡），命中一条就跳过去并关面板。
+    /// 去抖 300ms：流式排版的搜索要过一遍资源，逐字触发会把引擎打满。
+    private var searchSheet: some View {
+        NavigationStack {
+            Group {
+                if isSearching {
+                    ProgressView("正在搜索…")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if let searchFailure {
+                    ContentUnavailableView(
+                        "搜索没有结果",
+                        systemImage: "magnifyingglass",
+                        description: Text(searchFailure)
+                    )
+                } else if searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    ContentUnavailableView(
+                        "在本书中搜索",
+                        systemImage: "text.magnifyingglass",
+                        description: Text("输入关键词，全书正文都会查一遍。")
+                    )
+                } else if searchHits.isEmpty {
+                    ContentUnavailableView.search(text: searchQuery)
+                } else {
+                    List(searchHits) { hit in
+                        Button {
+                            model.go(to: hit)
+                            showSearch = false
+                        } label: {
+                            VStack(alignment: .leading, spacing: Tokens.Spacing.xxs) {
+                                Text(hit.title)
+                                    .font(Tokens.textStyle(.caption))
+                                    .foregroundStyle(Tokens.UI.secondaryLabel)
+                                    .lineLimit(1)
+                                Text(hit.snippet)
+                                    .font(Tokens.textStyle(.body))
+                                    .foregroundStyle(Tokens.UI.label)
+                                    .lineLimit(3)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                            .padding(.vertical, Tokens.Spacing.xs)
+                        }
+                        .buttonStyle(.plain)
+                        .frame(minHeight: Tokens.minHitTarget)
+                    }
+                    .listStyle(.plain)
+                }
+            }
+            .navigationTitle("搜索")
+            .navigationBarTitleDisplayMode(.inline)
+            .searchable(text: $searchQuery, prompt: "搜索全书")
+            .textInputAutocapitalization(.never)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") {
+                        showSearch = false
+                        searchTask?.cancel()
+                    }
+                }
+            }
+            .onChange(of: searchQuery) { _, _ in scheduleSearch() }
+            .onAppear { scheduleSearch(immediate: true) }
+        }
+    }
+
+    private var bookmarksSheet: some View {
+        NavigationStack {
+            Group {
+                if model.bookmarks.isEmpty {
+                    ContentUnavailableView(
+                        "没有书签",
+                        systemImage: "bookmark",
+                        description: Text("在阅读时点书签图标，就会把当前位置记下来。")
+                    )
+                } else {
+                    List {
+                        ForEach(model.bookmarks) { bookmark in
+                            Button {
+                                model.go(to: bookmark)
+                                showBookmarks = false
+                            } label: {
+                                HStack(spacing: Tokens.Spacing.s) {
+                                    Image(systemName: "bookmark.fill")
+                                        .foregroundStyle(Tokens.UI.tint)
+                                    VStack(alignment: .leading, spacing: Tokens.Spacing.xxs) {
+                                        Text(bookmark.displayTitle)
+                                            .font(Tokens.textStyle(.body))
+                                            .foregroundStyle(Tokens.UI.label)
+                                            .lineLimit(1)
+                                        Text(bookmark.percentText)
+                                            .font(Tokens.textStyle(.caption))
+                                            .foregroundStyle(Tokens.UI.secondaryLabel)
+                                            .monospacedDigit()
+                                    }
+                                    Spacer(minLength: 0)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .frame(minHeight: Tokens.minHitTarget)
+                            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                                Button(role: .destructive) {
+                                    model.removeBookmark(bookmark)
+                                } label: {
+                                    Label("删除", systemImage: "trash")
+                                }
+                            }
+                        }
+                    }
+                    .listStyle(.plain)
+                }
+            }
+            .navigationTitle("书签")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { showBookmarks = false }
                 }
             }
         }
@@ -263,5 +421,31 @@ public struct EpubReaderView: View {
                 model.apply(settings: newValue)
             }
         )
+    }
+
+    // MARK: - 搜索去抖
+
+    /// 300ms 去抖 + 可取消：连续输入只跑最后一次，关面板时取消在飞的那次。
+    private func scheduleSearch(immediate: Bool = false) {
+        searchTask?.cancel()
+        let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else {
+            searchHits = []
+            searchFailure = nil
+            isSearching = false
+            return
+        }
+        isSearching = true
+        searchTask = Task { @MainActor in
+            if !immediate {
+                try? await Task.sleep(for: .milliseconds(300))
+            }
+            guard !Task.isCancelled else { return }
+            let result = await model.search(query)
+            guard !Task.isCancelled else { return }
+            searchHits = result.hits
+            searchFailure = result.failure
+            isSearching = false
+        }
     }
 }

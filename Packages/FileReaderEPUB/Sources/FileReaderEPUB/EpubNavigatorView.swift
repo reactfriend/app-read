@@ -11,7 +11,9 @@ import FileReaderPure
 struct EpubNavigatorView: UIViewControllerRepresentable {
 
     let navigator: EPUBNavigatorViewController
-    let onLocationChange: (EpubLocation) -> Void
+    /// 位置回调带上章节名：书签要按章节显示，引擎侧的 `Locator.title` 就是它，
+    /// 放下游再回查一次章节纯属多余（而且流式排版里没有可靠的页码可查）。
+    let onLocationChange: (EpubLocation, String?) -> Void
     let onError: (String) -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -40,12 +42,12 @@ struct EpubNavigatorView: UIViewControllerRepresentable {
         /// 直接落库会把进度抹回开头。等第一次 `didJumpTo`（恢复本身就是一次 jump）
         /// 或超时后再开始记录。
         private var isRestoring = true
-        private let onLocationChange: (EpubLocation) -> Void
+        private let onLocationChange: (EpubLocation, String?) -> Void
         private let onError: (String) -> Void
         private var restoreTimeout: Task<Void, Never>?
 
         init(
-            onLocationChange: @escaping (EpubLocation) -> Void,
+            onLocationChange: @escaping (EpubLocation, String?) -> Void,
             onError: @escaping (String) -> Void
         ) {
             self.onLocationChange = onLocationChange
@@ -71,7 +73,7 @@ struct EpubNavigatorView: UIViewControllerRepresentable {
 
         private func report(_ locator: Locator) {
             guard let location = EpubDocument.location(from: locator) else { return }
-            onLocationChange(location)
+            onLocationChange(location, locator.title)
         }
 
         // MARK: EPUBNavigatorDelegate

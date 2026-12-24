@@ -23,14 +23,23 @@ final class EpubReaderModel: ObservableObject {
     @Published private(set) var title = ""
     /// 整本书进度 0…1，顶栏显示用；来源是引擎回调，不是本地推算
     @Published private(set) var progression: Double = 0
+    /// 本书书签（按进度升序），工具条与书签面板共用这一份
+    @Published private(set) var bookmarks: [EpubBookmark] = []
+    /// 当前位置是否已加书签，决定工具条图标是实心还是空心
+    @Published private(set) var isCurrentBookmarked = false
 
     private(set) var navigator: EPUBNavigatorViewController?
     private(set) var publication: Publication?
 
     private var fileURL: URL?
     private var session: ReaderSessionStore?
+    /// 书签存旁挂 JSON，键是库内相对路径（与设置、页级书签同口径）
+    private var bookmarkStore: EpubBookmarkStore?
+    private var bookmarkKey = ""
     /// 最新位置：引擎每翻一页会回调多次，落库防抖，退出时强制写一次
     private var latestLocation: EpubLocation?
+    /// 当前章节名，加书签时一起存，书签列表才有可读的标题
+    private var latestChapterTitle: String?
     private var persistTask: Task<Void, Never>?
     private static let persistDelay: Duration = .milliseconds(600)
 
@@ -40,6 +49,7 @@ final class EpubReaderModel: ObservableObject {
         self.fileURL = fileURL
         self.session = session
         phase = .loading
+        prepareBookmarks(fileURL: fileURL)
 
         do {
             let publication = try await EpubDocument.open(url: fileURL)
@@ -99,9 +109,13 @@ final class EpubReaderModel: ObservableObject {
     // MARK: - 位置
 
     /// 引擎回调：先更新内存，再防抖写回。
-    func note(location: EpubLocation) {
+    func note(location: EpubLocation, chapterTitle: String? = nil) {
         latestLocation = location
+        if let chapterTitle, !chapterTitle.isEmpty {
+            latestChapterTitle = chapterTitle
+        }
         progression = location.totalProgression
+        isCurrentBookmarked = bookmarkStore?.isBookmarked(location: location, for: bookmarkKey) ?? false
         persistTask?.cancel()
         persistTask = Task { [weak self] in
             try? await Task.sleep(for: Self.persistDelay)
@@ -119,6 +133,119 @@ final class EpubReaderModel: ObservableObject {
     private func persist() {
         guard let latestLocation, let fileURL, let session else { return }
         session.updateProgress(fileURL: fileURL, epubLocation: latestLocation)
+    }
+
+    // MARK: - 书签
+
+    /// 打开时先认领本书的键：键是相对 `Documents` 的路径，改名/移动由文件库侧 rekey 跟随。
+    private func prepareBookmarks(fileURL: URL) {
+        let root = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+            ?? fileURL.deletingLastPathComponent()
+        let store = EpubBookmarkStore(indexURL: EpubBookmarkStore.defaultIndexURL())
+        bookmarkStore = store
+        bookmarkKey = SettingsScope.key(for: fileURL, in: root)
+        reloadBookmarks()
+    }
+
+    private func reloadBookmarks() {
+        guard let bookmarkStore else {
+            bookmarks = []
+            isCurrentBookmarked = false
+            return
+        }
+        bookmarks = bookmarkStore.bookmarks(for: bookmarkKey)
+        if let latestLocation {
+            isCurrentBookmarked = bookmarkStore.isBookmarked(location: latestLocation, for: bookmarkKey)
+        } else {
+            isCurrentBookmarked = false
+        }
+    }
+
+    /// 工具条按钮：加/取消当前位置的书签。返回操作后的状态，界面据此提示。
+    @discardableResult
+    func toggleBookmark() -> Bool {
+        guard let bookmarkStore, let latestLocation else { return false }
+        let on = bookmarkStore.toggle(
+            location: latestLocation,
+            title: latestChapterTitle,
+            for: bookmarkKey
+        )
+        reloadBookmarks()
+        return on
+    }
+
+    func removeBookmark(_ bookmark: EpubBookmark) {
+        bookmarkStore?.remove(bookmark, for: bookmarkKey)
+        reloadBookmarks()
+    }
+
+    func go(to bookmark: EpubBookmark) {
+        guard let navigator, let locator = EpubDocument.locator(fromJSON: bookmark.locatorJSON) else { return }
+        Task { @MainActor in
+            _ = await navigator.go(to: locator, options: NavigatorGoOptions(animated: true))
+        }
+    }
+
+    // MARK: - 搜索
+
+    /// 一条搜索结果。`locator` 直接拿引擎给的那条去跳转，不自己拼位置。
+    struct SearchHit: Identifiable {
+        let id: String
+        let title: String
+        let snippet: String
+        let locator: ReadiumShared.Locator
+    }
+
+    /// 结果上限：再多对用户没意义，还会把面板撑成一本索引。
+    private static let maxSearchHits = 100
+
+    /// 全文搜索。返回 `(命中, 错误文案)`，两边互斥：
+    /// 没有搜索服务的书（纯图片 EPUB）不是错误，用空结果 + 说明区分。
+    func search(_ query: String) async -> (hits: [SearchHit], failure: String?) {
+        guard let publication else { return ([], "这本书还没打开成功，稍后再试。") }
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return ([], nil) }
+        guard publication.isSearchable else { return ([], "这本书没有可检索的文字层。") }
+
+        switch await publication.search(query: trimmed) {
+        case let .failure(error):
+            return ([], Self.message(for: error))
+        case let .success(iterator):
+            var hits: [SearchHit] = []
+            await iterator.forEach { collection in
+                for locator in collection.locators where hits.count < Self.maxSearchHits {
+                    let text = locator.text.sanitized()
+                    let snippet = [text.before, text.highlight, text.after]
+                        .compactMap { $0 }
+                        .joined()
+                    hits.append(SearchHit(
+                        id: (try? locator.jsonString()) ?? "\(hits.count)",
+                        title: locator.title ?? "搜索结果",
+                        snippet: snippet.isEmpty ? "（该位置没有可显示的文字）" : snippet,
+                        locator: locator
+                    ))
+                }
+            }
+            return (hits, nil)
+        }
+    }
+
+    private static func message(for error: SearchError) -> String {
+        switch error {
+        case .publicationNotSearchable:
+            return "这本书没有可检索的文字层。"
+        case .badQuery:
+            return "这个搜索词引擎处理不了，换个词试试。"
+        case .reading:
+            return "搜索时读不到部分内容，结果可能不完整。"
+        }
+    }
+
+    func go(to hit: SearchHit) {
+        guard let navigator else { return }
+        Task { @MainActor in
+            _ = await navigator.go(to: hit.locator, options: NavigatorGoOptions(animated: true))
+        }
     }
 
     // MARK: - 目录
