@@ -61,7 +61,8 @@ public enum ArchiveService {
         do {
             let zip = try await Archive(url: archive, accessMode: .read)
             let rawEntries = try await zip.entries()
-            var bySource: [String: Archive.Entry] = [:]
+            // 条目类型是模块级的 `Entry`，不是 `Archive.Entry`（ZIPFoundation 3.x 把 Archive 改成了 actor）
+            var bySource: [String: Entry] = [:]
             var raws: [ArchiveExtraction.RawEntry] = []
             for entry in rawEntries {
                 if bySource[entry.path] == nil { bySource[entry.path] = entry }
