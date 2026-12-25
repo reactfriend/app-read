@@ -308,10 +308,21 @@ public struct TXTReaderView: View {
     /// 可能压到相邻段的边，所以按段落顺序叠，后画的在上，点到的仍是最近的那段。
     private func highlightOverlay(pageSize: CGSize) -> some View {
         ZStack(alignment: .topLeading) {
-            // 用来吃掉落在段间空隙上的点按：画线模式下误触不该翻页
+            // 兜底层：一是吃掉落在段间空隙上的点按（画线模式下误触不该翻页），
+            // 二是万一某个热区的填充没吃到点击（Color.clear / 纯描边都只有边线可点），
+            // 这里按几何位置自己找一次段落——两条路都通向同一次 toggleHighlight。
             Color.white.opacity(0.001)
                 .contentShape(Rectangle())
-                .onTapGesture { notice = "轻点某一段即可画线" }
+                .gesture(
+                    SpatialTapGesture(coordinateSpace: .local)
+                        .onEnded { value in
+                            if let box = paragraphBox(at: value.location) {
+                                toggleHighlight(box)
+                            } else {
+                                notice = "轻点某一段即可画线"
+                            }
+                        }
+                )
 
             ForEach(paragraphBoxes, id: \.index) { box in
                 let height = max(box.rect.height, Tokens.minHitTarget)
@@ -319,10 +330,10 @@ public struct TXTReaderView: View {
                     toggleHighlight(box)
                 } label: {
                     // 只描虚线、不填可见底色：填淡色会让「还没画线的段落」看起来像已经画过了。
-                    // 但底下必须留一层「真的画了东西」的极淡填充：Color.clear 与纯描边都
-                    // 只有那 1pt 边线吃点击，点段落中间会漏到背景，CI 走查用例 2e 就是这么挂的。
+                    // 底下仍要一层真的画出来的实色（alpha 0.02 → 5/255，肉眼看不出），
+                    // 否则整块矩形不吃点击，只有那 1pt 边线能点中。
                     ZStack {
-                        Color.accentColor.opacity(0.001)
+                        Color.accentColor.opacity(0.02)
                         RoundedRectangle(cornerRadius: 6)
                             .strokeBorder(
                                 Color.accentColor.opacity(0.35),
@@ -445,6 +456,22 @@ public struct TXTReaderView: View {
         notice = active ? "已画线：第 \(box.index + 1) 段" : "已取消画线：第 \(box.index + 1) 段"
         // 底色是富文本属性：改了就要重新造富文本并重画（页尺寸不变，页码不动）
         repaginate(pageSize: lastPageSize)
+    }
+
+    /// 按点位置找热区：按 44pt 补高、上下居中，与绘制完全同一套矩形；
+    /// 补高后会互相压边，所以倒序取（后画的在上，点到的算后画那段）。
+    private func paragraphBox(at point: CGPoint) -> ParagraphBox? {
+        for box in paragraphBoxes.reversed() {
+            let height = max(box.rect.height, Tokens.minHitTarget)
+            let rect = CGRect(
+                x: box.rect.minX,
+                y: box.rect.midY - height / 2,
+                width: max(box.rect.width, 1),
+                height: height
+            )
+            if rect.contains(point) { return box }
+        }
+        return nil
     }
 
     /// 重算本页段落热区。画线模式下翻页也要跟着来一次，否则热区还停在上页。
