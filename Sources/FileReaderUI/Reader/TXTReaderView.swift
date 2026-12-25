@@ -318,18 +318,17 @@ public struct TXTReaderView: View {
                 Button {
                     toggleHighlight(box)
                 } label: {
-                    // 只描虚线不填色：填淡色会让「还没画线的段落」看起来像已经画过了。
-                    // 底下必须留一层 fill(Color.clear)：纯 stroke 视图只有那 1pt 边线吃点击，
-                    // 点段落中间会漏过去（CI 的走查用例 2e 就是这么挂的）。
-                    RoundedRectangle(cornerRadius: 6)
-                        .fill(Color.clear)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 6)
-                                .strokeBorder(
-                                    Color.accentColor.opacity(0.35),
-                                    style: StrokeStyle(lineWidth: 1, dash: [4, 4])
-                                )
-                        )
+                    // 只描虚线、不填可见底色：填淡色会让「还没画线的段落」看起来像已经画过了。
+                    // 但底下必须留一层「真的画了东西」的极淡填充：Color.clear 与纯描边都
+                    // 只有那 1pt 边线吃点击，点段落中间会漏到背景，CI 走查用例 2e 就是这么挂的。
+                    ZStack {
+                        Color.accentColor.opacity(0.001)
+                        RoundedRectangle(cornerRadius: 6)
+                            .strokeBorder(
+                                Color.accentColor.opacity(0.35),
+                                style: StrokeStyle(lineWidth: 1, dash: [4, 4])
+                            )
+                    }
                 }
                 .buttonStyle(.plain)
                 .frame(width: max(box.rect.width, 1), height: height)
