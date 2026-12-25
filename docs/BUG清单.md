@@ -383,6 +383,7 @@ CI 证据：`tests` 51329864014 success（macOS `swift test` + Linux 纯逻辑�
 | ③ PDF 整屏 + 点页面切换工具条 | `statusBarHidden(true)`、上下对称 inset 让短页居中、`if showToolbar` 按需插入上下工具条 | `03-阅读器.png`；`ui-tap.log` geometry `inset top/bottom=152.56`、`offset=-152.67`、`docFrame.y≈0` |
 | ④ 所有阅读页点击切换工具条 | PDF 同上；EPUB 走中间 44% 透明竖带 | PDF 由走查覆盖；EPUB 由编译门 + 代码路径确认（未点验） |
 | ⑤ 工具栏六项 | AA / 目录 / 搜索 / 画线 / 显示注释 / 书签（PDF） | `03-阅读器.png` + 走查逐项点按 |
+| ⑤-补 TXT 目录 / 画线 | `TXTOutlinePanel`（按页列目录，行 label「目录第 N 页」）；`HighlightStore`（字符区间旁挂 JSON）+ `TextPaginator.paragraphBoxes`（段落热区）+ 工具条「画线」开关 | 纯层 11 例 + 走查 03k/03l/03m（本页见「修复状态（2026-12-25）」） |
 | ⑥ 文件库居中弹窗（新增文件夹 / 新增文件 / 导入） | `FRCenterDialog` + 三个入口；`LibraryStore.createFile` 补 `.txt` | 走查建「走查笔记.txt」并通过 |
 | ⑦ 文件行右滑删除 | `swipeActions(edge: .trailing, allowsFullSwipe: true)` | 走查包含删除/恢复链路 |
 | ⑧ 日期 `yyyy-mm-dd` | `DisplayFormat.date/dateTime` | `02-文件列表.png`（2026-12-23） |
@@ -397,8 +398,20 @@ CI 证据：`tests` 51329864014 success（macOS `swift test` + Linux 纯逻辑�
 
 ### 仍未做（明确列出，不当已完成）
 
-- EPUB 工具条已补 **搜索**（`publication.search` 全文检索，去抖 300ms、最多 100 条带上下文）与 **书签**（`EpubBookmarkStore` 旁挂 JSON 存 Locator，同一位置二次点击取消，单本 200 上限，改名/移动跟随搬键）；**画线高亮**与**显示注释**仍未接——`显示注释` 按用户口径本就只给 PDF；画线要读 Readium 的 decoration + 文本选择桥接，单独排期，不做假按钮。
+- EPUB 工具条已补 **搜索**（`publication.search` 全文检索，去抖 300ms、最多 100 条带上下文）与 **书签**（`EpubBookmarkStore` 旁挂 JSON 存 Locator，同一位置二次点击取消，单本 200 上限，改名/移动跟随搬键）；**画线高亮**与**显示注释**仍未接——`显示注释` 按用户口径本就只给 PDF；画线要读 Readium 的 decoration + 文本选择桥接，单独排期，不做假按钮。**TXT 的画线已接**（见下节），EPUB 仍待排期。
 - `06-回收站.png` 这张截图走的是 DEBUG 启动参数（`-frRecycleBin`）弹出的 sheet 路线；用户真实路径是设置页下钻，由 XCUITest 验证，截图不能代表路径形态。
+
+---
+
+## 修复状态（2026-12-25，TXT 目录 + 画线 + 旁挂数据跟随改名）
+
+| 项 | 落点 | 验证 |
+|---|---|---|
+| TXT 目录 | `TXTOutlinePanel`（整页 cover，按页列「第 N 页 + 首句」，行 label 独立成「目录第 N 页」避免与工具条页码胶囊同前缀）；`TextParagraphs.preview` 做首句压平与截断 | 纯层 2 例（`preview` 空页 / 截断）；走查 `03k-文本目录.png` + 点第 2 页跳页断言 |
+| TXT 画线 | 纯层 `HighlightStore`（`Span{location,length}` 存 UTF-16 字符区间、`toggle`/`rekey`/`remove(under:)`、单本 500 上限）+ `TextParagraphs.ranges`（段落切分，纯空白行不算段）；Core `TextPaginator.paragraphBoxes`（与绘制同一条 framesetter 量行，按字符归段，给 UIKit 左上坐标矩形）；UI 工具条「画线」开关 → 正文上叠段落热区（不足 44pt 补到 44pt 并上下居中）、底色写进富文本 `.backgroundColor` | 纯层 11 例（含部分重叠替换、改名搬键、UTF-16 偏移）；Core 2 例（热区落在页内、不混入别页段落）**由 macOS CI 跑**；走查 `03l/03m` |
+| 书签 / 画线跟随改名 | 新增 Core `ReadingSidecars`（书签 / EPUB 书签 / 画线三份旁挂 JSON 统一搬键与清键），挂进 `SettingsStore.rekey` 与 `removeOverrides`——**放在 `mapping.isEmpty` 早退之前**，否则「没有自定义设置的文件」改名后书签/画线仍丢 | 纯层 `rekeyFollowsRename` / `removeUnderDropsFolderContents`；真实改名链路由走查覆盖 |
+
+> 说明：书签的 `rekey` 之前**从未被任何调用点接线**（`BookmarkStore.rekey` 有实现、无调用），改名后书签会丢，和用户「改名要保留阅读记忆」的口径冲突；这轮顺手一起接上。
 
 ---
 

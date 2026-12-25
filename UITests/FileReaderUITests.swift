@@ -159,6 +159,50 @@ final class FileReaderUITests: XCTestCase {
         )
         shot(app, "03j-文本阅读器跳页回第1页")
 
+        // 2d. 目录（需求：工具条含「目录」）：整页列表，点一行跳过去
+        let outlineButton = app.buttons["目录"].firstMatch
+        XCTAssertTrue(waitHittable(outlineButton), "TXT 工具条没有「目录」\n\(app.debugDescription)")
+        outlineButton.tap()
+        XCTAssertTrue(
+            buttonBeginning(with: "目录第 1 页", in: app).waitForExistence(timeout: 5),
+            "目录面板没有列出页码\n\(app.debugDescription)"
+        )
+        shot(app, "03k-文本目录")
+        buttonBeginning(with: "目录第 2 页", in: app).tap()
+        sleep(1)
+        XCTAssertTrue(
+            waitHittable(
+                app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "第 2 页，共")).firstMatch,
+                timeout: 5
+            ),
+            "目录点第 2 页没有跳过去\n\(app.debugDescription)"
+        )
+
+        // 2e. 画线（需求：工具条含「画线」）：开模式 → 点一段 → 提示已画线 → 再点取消
+        let highlightToggle = app.buttons["画线"].firstMatch
+        XCTAssertTrue(waitHittable(highlightToggle), "TXT 工具条没有「画线」\n\(app.debugDescription)")
+        highlightToggle.tap()
+        // 现在停在第 2 页，这里只要求「本页有段落热区」，不假定是哪一段
+        let paragraph = app.buttons
+            .matching(NSPredicate(format: "label MATCHES %@", "第 [0-9]+ 段"))
+            .firstMatch
+        XCTAssertTrue(waitHittable(paragraph), "画线模式没有出现段落热区\n\(app.debugDescription)")
+        shot(app, "03l-画线模式")
+        paragraph.tap()
+        XCTAssertTrue(
+            elementBeginning(with: "已画线：第 ", in: app).waitForExistence(timeout: 5),
+            "点段落没有画上线\n\(app.debugDescription)"
+        )
+        shot(app, "03m-画线已画")
+        paragraph.tap()
+        XCTAssertTrue(
+            elementBeginning(with: "已取消画线：第 ", in: app).waitForExistence(timeout: 5),
+            "再点同一段没有取消画线\n\(app.debugDescription)"
+        )
+        // 关掉画线模式，后面的走查回到普通翻页
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "画线（已开启")).firstMatch.tap()
+        sleep(1)
+
         app.buttons["返回"].firstMatch.tap()
         sleep(1)
 

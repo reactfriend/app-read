@@ -61,4 +61,61 @@ final class TextPaginatorTests: XCTestCase {
         )
         XCTAssertEqual(ranges, [NSRange(location: 0, length: text.utf16.count)])
     }
+
+    // MARK: - 段落热区（「画线」按段落点）
+
+    func testParagraphBoxesCoverVisibleParagraphsInsidePage() {
+        let text = (1...6).map { "第 \($0) 段：用来验证段落热区的示例正文。" }.joined(separator: "\n")
+        let styled = attributed(text)
+        let pageSize = CGSize(width: 280, height: 300)
+        let page = NSRange(location: 0, length: styled.length)
+        let paragraphs = TextParagraphs.ranges(in: text)
+
+        let boxes = TextPaginator.paragraphBoxes(
+            attributed: styled,
+            paragraphs: paragraphs,
+            pageRange: page,
+            pageSize: pageSize
+        )
+
+        XCTAssertFalse(boxes.isEmpty, "整页正文却没有量出任何段落热区")
+        for box in boxes {
+            XCTAssertGreaterThan(box.rect.height, 0)
+            XCTAssertGreaterThan(box.rect.width, 0)
+            XCTAssertGreaterThanOrEqual(box.rect.minX, -0.5, "热区跑到页面左边之外")
+            XCTAssertLessThanOrEqual(box.rect.maxX, pageSize.width + 0.5, "热区跑到页面右边之外")
+            XCTAssertGreaterThanOrEqual(box.rect.minY, -0.5, "热区跑到页面上边之外")
+            XCTAssertLessThanOrEqual(box.rect.maxY, pageSize.height + 0.5, "热区跑到页面下边之外")
+        }
+        // 从上到下排列，界面上叠按钮时顺序才对
+        XCTAssertEqual(boxes.map(\.rect.minY), boxes.map(\.rect.minY).sorted())
+        XCTAssertEqual(Set(boxes.map(\.index)).count, boxes.count, "同一段出了两个热区")
+    }
+
+    func testParagraphBoxesIgnoreParagraphsOutsidePage() {
+        let first = String(repeating: "铺满第一页的正文。\n", count: 40)
+        let second = "这一句在第二页"
+        let text = first + second
+        let styled = attributed(text)
+        let pageSize = CGSize(width: 300, height: 220)
+        let pages = TextPaginator.pageRanges(attributed: styled, pageSize: pageSize)
+        let paragraphs = TextParagraphs.ranges(in: text)
+        let secondPage = pages.count > 1 ? pages[1] : pages[0]
+
+        let boxes = TextPaginator.paragraphBoxes(
+            attributed: styled,
+            paragraphs: paragraphs,
+            pageRange: secondPage,
+            pageSize: pageSize
+        )
+
+        XCTAssertFalse(boxes.isEmpty)
+        for box in boxes {
+            XCTAssertGreaterThan(
+                NSIntersectionRange(box.range, secondPage).length,
+                0,
+                "第 2 页的热区里混进了别页的段落"
+            )
+        }
+    }
 }

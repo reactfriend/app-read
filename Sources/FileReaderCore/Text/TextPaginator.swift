@@ -3,6 +3,24 @@ import CoreGraphics
 import CoreText
 import FileReaderPure
 
+/// 段落热区：某一段落在这一页上的矩形（UIKit 坐标，原点左上）。
+///
+/// 「画线」是按段落点的，所以要先知道每段在页面上占哪一块。
+/// 这里用和绘制完全相同的建 frame 方式（整篇富文本 + 页首位置）量行，
+/// 再按字符范围把行归到段——量出来的位置就是画出来的位置。
+public struct ParagraphBox: Equatable {
+    public let range: NSRange
+    public let rect: CGRect
+    /// 段落在整篇里的序号（0 起），提示文案用「第 N 段」
+    public let index: Int
+
+    public init(range: NSRange, rect: CGRect, index: Int) {
+        self.range = range
+        self.rect = rect
+        self.index = index
+    }
+}
+
 /// TXT 分页的真实测量（Apple 平台，靠 CoreText）。
 ///
 /// 关键约定：**分页与绘制都用「同一份整篇富文本 + 起始位置」创建 frame**。
@@ -54,5 +72,77 @@ public enum TextPaginator {
         }
 
         return TXTPageMath.ranges(pageLengths: lengths)
+    }
+
+    /// 本页每一段的热区（按从上到下排序）。
+    ///
+    /// - Parameters:
+    ///   - paragraphs: 整篇的段落范围（`TextParagraphs.ranges(in:)`），序号即数组下标。
+    ///   - pageRange: 本页字符范围。
+    ///   - pageSize: 与分页时同一个单页尺寸。
+    public static func paragraphBoxes(
+        attributed: NSAttributedString,
+        paragraphs: [NSRange],
+        pageRange: NSRange,
+        pageSize: CGSize
+    ) -> [ParagraphBox] {
+        guard attributed.length > 0, pageRange.length > 0,
+              pageSize.width > 1, pageSize.height > 1,
+              paragraphs.isEmpty == false else {
+            return []
+        }
+
+        let start = min(max(pageRange.location, 0), attributed.length)
+        guard start < attributed.length else { return [] }
+
+        let framesetter = CTFramesetterCreateWithAttributedString(attributed)
+        let path = CGPath(rect: CGRect(origin: .zero, size: pageSize), transform: nil)
+        let frame = CTFramesetterCreateFrame(
+            framesetter,
+            CFRange(location: start, length: 0),
+            path,
+            nil
+        )
+
+        let lines = CTFrameGetLines(frame) as! [CTLine]
+        guard lines.isEmpty == false else { return [] }
+
+        var origins = [CGPoint](repeating: .zero, count: lines.count)
+        CTFrameGetLineOrigins(frame, CFRange(location: 0, length: 0), &origins)
+
+        var boxes: [ParagraphBox] = []
+        for (offset, paragraph) in paragraphs.enumerated() {
+            let visible = NSIntersectionRange(paragraph, pageRange)
+            guard visible.length > 0 else { continue }
+
+            var union: CGRect?
+            for (index, line) in lines.enumerated() {
+                let lineRange = CTLineGetStringRange(line)
+                guard lineRange.location >= 0, lineRange.length > 0 else { continue }
+                let absolute = NSRange(location: lineRange.location, length: lineRange.length)
+                guard NSIntersectionRange(absolute, visible).length > 0 else { continue }
+
+                var ascent: CGFloat = 0
+                var descent: CGFloat = 0
+                var leading: CGFloat = 0
+                let width = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, &leading))
+                let origin = origins[index]
+                // CoreText 原点在左下：换成 UIKit 的左上坐标
+                let top = pageSize.height - origin.y - ascent
+                let rect = CGRect(
+                    x: origin.x,
+                    y: top,
+                    width: max(width, 1),
+                    height: max(ascent + descent + leading, 1)
+                )
+                union = union.map { $0.union(rect) } ?? rect
+            }
+
+            if let rect = union {
+                boxes.append(ParagraphBox(range: paragraph, rect: rect, index: offset))
+            }
+        }
+
+        return boxes.sorted { $0.rect.minY < $1.rect.minY }
     }
 }

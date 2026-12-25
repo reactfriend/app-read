@@ -105,6 +105,11 @@ public final class SettingsStore {
 
     /// 两侧都用相对路径的底层实现。`oldPath` 是文件夹时按前缀迁整个子树。
     public func rekey(relativePath oldPath: String, to newPath: String) {
+        guard !oldPath.isEmpty, !newPath.isEmpty, oldPath != newPath else { return }
+        // 书签 / EPUB 书签 / 画线也挂在这一步：没有设置覆盖的文件同样要带走阅读痕迹，
+        // 所以放在下面的 `mapping.isEmpty` 早退之前
+        ReadingSidecars.rekey(from: oldPath, to: newPath)
+
         reload()
         let mapping = SettingsScope.rekeyed(overrides.keys, from: oldPath, to: newPath)
         guard !mapping.isEmpty else { return }
@@ -124,10 +129,13 @@ public final class SettingsStore {
 
     /// 回收站只拿得到相对路径（文件已不在原位），单独留一个按相对路径清理的入口。
     public func removeOverrides(relativePath: String) {
-        reload()
         let base = relativePath.hasPrefix("/")
             ? key(for: URL(fileURLWithPath: relativePath))
             : relativePath
+        // 文件真被清掉了：书签 / EPUB 书签 / 画线也别留着死键
+        ReadingSidecars.remove(under: base)
+
+        reload()
         let doomed = SettingsScope.keysToRemove(under: base, in: overrides.keys)
         guard !doomed.isEmpty else { return }
         for item in doomed { overrides.removeValue(forKey: item) }

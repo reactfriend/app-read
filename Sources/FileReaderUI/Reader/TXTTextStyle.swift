@@ -42,8 +42,18 @@ enum TXTTextStyle {
     }
 
     /// 正文富文本。`color` 由阅读主题给（浅色黑字 / 深色浅字 / 羊皮纸棕字）。
-    static func attributed(text: String, settings: ReaderSettings, color: UIColor) -> NSAttributedString {
-        NSAttributedString(
+    ///
+    /// `highlights` 是已存画线的字符区间：直接写成 `.backgroundColor`，
+    /// 让 CoreText 在绘制时把底色铺在行高范围内——不需要另画一层矩形，
+    /// 也就不存在「底色和文字错位」的问题。
+    static func attributed(
+        text: String,
+        settings: ReaderSettings,
+        color: UIColor,
+        highlights: [NSRange] = [],
+        highlightColor: UIColor? = nil
+    ) -> NSAttributedString {
+        let result = NSMutableAttributedString(
             string: text,
             attributes: [
                 .font: font(for: settings),
@@ -53,6 +63,15 @@ enum TXTTextStyle {
                 .kern: 0
             ]
         )
+        if let highlightColor {
+            let limit = result.length
+            for range in highlights where range.length > 0 && range.location >= 0 {
+                let safe = NSIntersectionRange(range, NSRange(location: 0, length: limit))
+                guard safe.length > 0 else { continue }
+                result.addAttribute(.backgroundColor, value: highlightColor, range: safe)
+            }
+        }
+        return result
     }
 
     /// 顶部留给「返回 + 文件名」这条浮层的空间。

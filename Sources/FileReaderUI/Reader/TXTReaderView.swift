@@ -41,11 +41,20 @@ public struct TXTReaderView: View {
     @State private var showSettings = false
     @State private var showFind = false
     @State private var showBookmarks = false
+    @State private var showOutline = false
     @State private var showJumpPrompt = false
     @State private var jumpDraft = ""
     @State private var notice: String?
     @State private var brightness = BrightnessController()
     @State private var bookmarks = BookmarkStore(indexURL: BookmarkStore.defaultIndexURL())
+    @State private var highlights = HighlightStore(indexURL: HighlightStore.defaultIndexURL())
+
+    /// 整篇的段落范围：画线按段落点，序号用段落序号
+    @State private var paragraphs: [NSRange] = []
+    /// 本页每段的热区（UIKit 坐标，与正文绘制同一套测量）
+    @State private var paragraphBoxes: [ParagraphBox] = []
+    /// 画线模式：开着时正文上叠透明按钮，点哪段画哪段
+    @State private var highlightMode = false
 
     public init(fileURL: URL) {
         self.fileURL = fileURL
@@ -122,6 +131,14 @@ public struct TXTReaderView: View {
                         )
                 }
 
+                if attributed != nil, highlightMode, paragraphBoxes.isEmpty == false {
+                    highlightOverlay(pageSize: pageSize)
+                        .padding(.horizontal, (settings?.margin.horizontalInset).map { CGFloat($0) } ?? 20)
+                        .padding(.top, Tokens.Spacing.xl + TXTTextStyle.topChromeInset)
+                        .padding(.bottom, Tokens.Spacing.xl + TXTTextStyle.bottomChromeInset)
+                        .transition(.opacity)
+                }
+
                 if showToolbar {
                     toolbar
                         .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -176,6 +193,15 @@ public struct TXTReaderView: View {
                 }
             )
         }
+        .fullScreenCover(isPresented: $showOutline) {
+            TXTOutlinePanel(
+                text: text ?? "",
+                pageRanges: pageRanges,
+                currentPage: currentPage
+            ) { page in
+                goTo(page: page, announce: true)
+            }
+        }
         .alert("跳转页码", isPresented: $showJumpPrompt) {
             TextField("页码", text: $jumpDraft)
                 .keyboardType(.numberPad)
@@ -228,7 +254,9 @@ public struct TXTReaderView: View {
     private var toolbar: some View {
         HStack(spacing: Tokens.Spacing.xxs) {
             toolbarButton("字号大小", systemImage: "textformat.size") { showSettings = true }
+            toolbarButton("目录", systemImage: "list.bullet") { showOutline = true }
             toolbarButton("搜索", systemImage: "magnifyingglass") { showFind = true }
+            highlightButton
 
             let marked = bookmarks.isBookmarked(page: currentPage, for: bookmarkKey)
             toolbarButton(
@@ -249,6 +277,59 @@ public struct TXTReaderView: View {
         .background(.regularMaterial)
         .overlay(alignment: .top) { Divider() }
         .transition(.move(edge: .bottom).combined(with: .opacity))
+    }
+
+    /// 「画线」：开着时正文上叠一层段落热区，点哪段画哪段（再点取消）。
+    ///
+    /// 不做「长按选中文字再拖」那套：TXT 是自绘正文，没有文本选择，
+    /// 按段落点是单手能完成的最小动作，也正好对上「一眼一段」的阅读习惯。
+    private var highlightButton: some View {
+        Button {
+            toggleHighlightMode()
+        } label: {
+            Image(systemName: "highlighter")
+                .font(Tokens.textStyle(.body))
+                .foregroundStyle(highlightMode ? palette.surface : palette.label)
+                .frame(width: Tokens.minHitTarget, height: Tokens.minHitTarget)
+                .background {
+                    if highlightMode {
+                        Capsule().fill(palette.label)
+                    }
+                }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(highlightMode ? "画线（已开启，点段落画线）" : "画线")
+    }
+
+    /// 段落热区覆盖层：位置来自 `TextPaginator.paragraphBoxes`，与绘制同一套测量。
+    ///
+    /// 命中高度不足一段时补到 44pt（人体工学下限），上下居中——补出来的部分
+    /// 可能压到相邻段的边，所以按段落顺序叠，后画的在上，点到的仍是最近的那段。
+    private func highlightOverlay(pageSize: CGSize) -> some View {
+        ZStack(alignment: .topLeading) {
+            // 用来吃掉落在段间空隙上的点按：画线模式下误触不该翻页
+            Color.white.opacity(0.001)
+                .contentShape(Rectangle())
+                .onTapGesture { notice = "轻点某一段即可画线" }
+
+            ForEach(paragraphBoxes, id: \.index) { box in
+                let height = max(box.rect.height, Tokens.minHitTarget)
+                Button {
+                    toggleHighlight(box)
+                } label: {
+                    RoundedRectangle(cornerRadius: 6)
+                        .fill(Color.accentColor.opacity(0.08))
+                }
+                .buttonStyle(.plain)
+                .frame(width: max(box.rect.width, 1), height: height)
+                .contentShape(Rectangle())
+                .offset(x: box.rect.minX, y: box.rect.midY - height / 2)
+                .accessibilityLabel("第 \(box.index + 1) 段")
+                .accessibilityHint("轻点画线，已画线时轻点取消")
+            }
+        }
+        .frame(width: pageSize.width, height: pageSize.height, alignment: .topLeading)
     }
 
     /// 页码胶囊放在工具条右端：翻页是阅读里最高频的动作，得留在拇指区。
@@ -318,6 +399,8 @@ public struct TXTReaderView: View {
         guard pageRanges.indices.contains(page) else { return }
         currentPage = page
         recordProgress()
+        // 画线模式下换页：热区必须跟着换，否则点到的还是上一页的段落
+        if highlightMode { refreshParagraphBoxes() }
         // 真的翻过去了才把工具条露出来：用户刚手动跳页，需要看到页码与书签状态
         if announce { showToolbar = true }
     }
@@ -336,6 +419,39 @@ public struct TXTReaderView: View {
         let now = bookmarks.toggle(page: currentPage, for: bookmarkKey)
         showToolbar = true
         notice = now ? "已加书签：第 \(currentPage + 1) 页" : "已移除书签：第 \(currentPage + 1) 页"
+    }
+
+    /// 进 / 出画线模式。进入时现算一遍热区：续读进来的页面此前没算过。
+    private func toggleHighlightMode() {
+        highlightMode.toggle()
+        showToolbar = true
+        if highlightMode {
+            refreshParagraphBoxes()
+            notice = paragraphBoxes.isEmpty ? "这一页还没有可画线的正文" : "轻点某一段即可画线，已画过的段落再点取消"
+        }
+    }
+
+    private func toggleHighlight(_ box: ParagraphBox) {
+        let active = highlights.toggle(box.range, for: bookmarkKey)
+        notice = active ? "已画线：第 \(box.index + 1) 段" : "已取消画线：第 \(box.index + 1) 段"
+        // 底色是富文本属性：改了就要重新造富文本并重画（页尺寸不变，页码不动）
+        repaginate(pageSize: lastPageSize)
+    }
+
+    /// 重算本页段落热区。画线模式下翻页也要跟着来一次，否则热区还停在上页。
+    private func refreshParagraphBoxes() {
+        guard let attributed, paragraphs.isEmpty == false,
+              lastPageSize.width > 1, lastPageSize.height > 1,
+              currentRange.length > 0 else {
+            paragraphBoxes = []
+            return
+        }
+        paragraphBoxes = TextPaginator.paragraphBoxes(
+            attributed: attributed,
+            paragraphs: paragraphs,
+            pageRange: currentRange,
+            pageSize: lastPageSize
+        )
     }
 
     /// 书签键：库内相对路径，改名/移动后仍能对上（`BookmarkStore` 自己搬键）
@@ -400,21 +516,42 @@ public struct TXTReaderView: View {
         guard let text, let settings else { return }
         guard pageSize.width > 1, pageSize.height > 1 else { return }
 
-        // 每次重排都重新造富文本：字号/字体/主题都可能变
+        // 每次重排都重新造富文本：字号/字体/主题都可能变，画线底色也在这里带上
         let attributed = TXTTextStyle.attributed(
             text: text,
             settings: settings,
-            color: UIColor(palette.ink)
+            color: UIColor(palette.ink),
+            highlights: highlights.ranges(for: bookmarkKey),
+            highlightColor: Self.highlightColor
         )
         let ranges = TextPaginator.pageRanges(attributed: attributed, pageSize: pageSize)
+        let paragraphRanges = TextParagraphs.ranges(in: text)
+        let clamped = PageNavigator.clamp(currentPage, pageCount: ranges.count)
+        let visiblePage = ranges.indices.contains(clamped) ? ranges[clamped] : NSRange(location: 0, length: 0)
 
         self.attributed = attributed
         self.pageRanges = ranges
-        self.currentPage = PageNavigator.clamp(currentPage, pageCount: ranges.count)
+        self.currentPage = clamped
+        self.paragraphs = paragraphRanges
+        // 分页变了，段落热区也必须重算：页边界一动，上一页的矩形就对不上了。
+        // 这里直接用本次算出来的局部值，不回头读 @State（同一次调用里刚赋值就再读，
+        // 拿到的是哪一版取决于 SwiftUI 的更新时点，没必要赌）。
+        self.paragraphBoxes = highlightMode
+            ? TextPaginator.paragraphBoxes(
+                attributed: attributed,
+                paragraphs: paragraphRanges,
+                pageRange: visiblePage,
+                pageSize: pageSize
+            )
+            : []
 
         // 真正渲染成功才记「最近阅读」（用户的要求：没渲染出来就不记）
         session?.markOpened(fileURL: fileURL, pageIndex: currentPage, pageCount: ranges.count)
     }
+
+    /// 画线底色：系统黄压到 38%。深浅两套主题共用——底色太深会盖住正文，
+    /// 而用户画线是为了「回看时一眼找到」，不是为了盖掉字。
+    private static let highlightColor = UIColor.systemYellow.withAlphaComponent(0.38)
 
     private func recordProgress() {
         session?.updateProgress(
