@@ -318,8 +318,12 @@ public struct TXTReaderView: View {
                 Button {
                     toggleHighlight(box)
                 } label: {
+                    // 只描虚线不填色：填淡色会让「还没画线的段落」看起来像已经画过了
                     RoundedRectangle(cornerRadius: 6)
-                        .fill(Color.accentColor.opacity(0.08))
+                        .strokeBorder(
+                            Color.accentColor.opacity(0.35),
+                            style: StrokeStyle(lineWidth: 1, dash: [4, 4])
+                        )
                 }
                 .buttonStyle(.plain)
                 .frame(width: max(box.rect.width, 1), height: height)
