@@ -551,7 +551,10 @@ public struct TXTReaderView: View {
 
     /// 画线底色：系统黄压到 38%。深浅两套主题共用——底色太深会盖住正文，
     /// 而用户画线是为了「回看时一眼找到」，不是为了盖掉字。
-    private static let highlightColor = UIColor.systemYellow.withAlphaComponent(0.38)
+    /// 写成计算属性：`static let` 持有非 Sendable 的 `UIColor`，在严格并发下会被判不安全。
+    private static var highlightColor: UIColor {
+        UIColor.systemYellow.withAlphaComponent(0.38)
+    }
 
     private func recordProgress() {
         session?.updateProgress(

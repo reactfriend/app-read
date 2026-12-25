@@ -183,6 +183,40 @@ jobs:
           ls -l shots/*.mp4 2>/dev/null || echo "没有生成录屏文件"
           exit "$TEST_EXIT"
 
+      # 走查里每一步的截图是 XCTAttachment，只存在于 xcresult 里；
+      # 不导出的话 artifact 只有 01/02/03/03b 这几张 simctl 截屏，
+      # 「目录 / 画线 / 跳页」这些真实交互结果看不到（用户拿到的就是证据）。
+      - name: 导出走查截图（xcresult 附件 → shots/）
+        if: always()
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          RESULT=$(ls -d build-ui/Logs/Test/*.xcresult 2>/dev/null | head -1 || true)
+          if [ -z "$RESULT" ]; then echo "没有 xcresult"; exit 0; fi
+          rm -rf xc-attach
+          xcrun xcresulttool export attachments --path "$RESULT" --output-path xc-attach || true
+          python3 - <<'PY'
+          import json, os, shutil
+          manifest = "xc-attach/manifest.json"
+          if not os.path.exists(manifest):
+              print("没有 manifest.json")
+              raise SystemExit(0)
+          data = json.load(open(manifest, encoding="utf-8"))
+          copied = 0
+          for test in data:
+              for item in test.get("attachments", []):
+                  name = item.get("suggestedHumanReadableName") or item.get("exportedFileName") or ""
+                  src = os.path.join("xc-attach", item.get("exportedFileName", ""))
+                  if not name or not os.path.exists(src):
+                      continue
+                  if not os.path.splitext(name)[1]:
+                      name += ".png"
+                  shutil.copyfile(src, os.path.join("shots", name))
+                  copied += 1
+          print(f"导出走查截图 {copied} 张")
+          PY
+          ls -l shots/ | tail -20
+
       # 取证：截屏看不出「第二下点击有没有进到手势里」。DEBUG 包会把点按轨迹写到
       # Documents/tap.log，这里直接打印，顺便留进 artifact。
       - name: 导出点按轨迹（DEBUG 埋点）
