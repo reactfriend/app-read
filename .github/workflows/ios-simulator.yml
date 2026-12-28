@@ -207,10 +207,9 @@ jobs:
 
           # 关键：测试失败时也必须走完下面的日志打印，否则日志留在 artifact 里、
           # 控制台上只有一句 "exit code 65"，等于没有取证。
+          # 用 -xctestrun 时不能再带 -project / -scheme（xcodebuild 会直接报错退出）。
           set +e
           xcodebuild test-without-building \
-            -project FileReader.xcodeproj \
-            -scheme FileReader \
             -xctestrun "$XCTESTRUN" \
             -destination "platform=iOS Simulator,id=$UDID" \
             -only-testing:FileReaderUITests \
