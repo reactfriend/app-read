@@ -56,6 +56,8 @@ jobs:
           sudo xcode-select -s /Applications/Xcode.app
           xcodebuild -version
           xcrun simctl list runtimes
+          # 缓存 key 里要带 Xcode 版本：换 Xcode 后旧的编译产物不能复用
+          echo "XCODE_TAG=$(xcodebuild -version | head -1 | awk '{print $2}')" >> "$GITHUB_ENV"
 
       # Readium 那套依赖每次都要解析 + 拉源码，是「编译 209s」里的固定开销。
       # SourcePackages 放在固定的 -derivedDataPath build 下，缓存它等于缓存了依赖解包结果。
@@ -68,6 +70,39 @@ jobs:
             ~/.swiftpm
           key: spm-${{ hashFiles('Package.swift', 'Packages/FileReaderEPUB/Package.swift') }}
           restore-keys: spm-
+
+      # 第二步缓存：编译产物 + 增量构建数据库。key 用「依赖 hash + sha」，
+      # restore-keys 用「依赖 hash -」前缀 —— 源码变了也能命中最近一次构建，
+      # Xcode 只重编改动的文件（源码 mtime 比缓存里的产物新，增量是安全的）。
+      - name: 恢复编译产物（增量构建）
+        id: dd
+        uses: actions/cache@v4
+        with:
+          path: |
+            build/Build/Intermediates.noindex
+            build/Build/Products
+          key: dd-${{ env.XCODE_TAG }}-${{ hashFiles('Package.swift', 'Packages/FileReaderEPUB/Package.swift', 'ci/spm/Package.resolved', 'project.yml', 'Sources/**', 'App/**', 'UITests/**') }}
+          restore-keys: |
+            dd-${{ env.XCODE_TAG }}-${{ hashFiles('Package.swift', 'Packages/FileReaderEPUB/Package.swift', 'ci/spm/Package.resolved', 'project.yml') }}-
+
+      # 缓存只做加速，不能污染结论：版本标记对不上、或产物里没有标记的，
+      # 整块删掉重编。宁可慢一次，也不要拿陈旧产物出截图/出测试结论。
+      - name: 校验编译产物（陈旧就整块丢弃）
+        run: |
+          set -euo pipefail
+          MARK=build/Build/Intermediates.noindex/.xcode-version.txt
+          if [ -d build/Build ] && [ ! -f "$MARK" ]; then
+            echo "产物里没有 Xcode 版本标记 → 丢弃重编"
+            rm -rf build/Build
+          fi
+          if [ -f "$MARK" ]; then
+            echo "产物标记：$(cat "$MARK")，当前 Xcode：$XCODE_TAG"
+            if [ "$(cat "$MARK")" != "$XCODE_TAG" ]; then
+              echo "Xcode 版本不一致 → 丢弃重编"
+              rm -rf build/Build
+            fi
+          fi
+          du -sh build/Build 2>/dev/null || echo "没有可复用的编译产物，本次全量编"
 
       - name: 生成 Xcode 工程（XcodeGen）
         run: |
@@ -133,6 +168,10 @@ jobs:
             2>&1 | tee build.log
           ls -d build/Build/Products/Debug-iphonesimulator/*.app
           ls build/Build/Products/*.xctestrun
+          # 打上版本标记：下次恢复缓存时用它判断产物是不是同一版 Xcode 编的
+          # 放在被缓存的目录里，否则归档后标记丢失，等于每次都判定「陈旧」
+          mkdir -p build/Build/Intermediates.noindex
+          echo "$XCODE_TAG" > build/Build/Intermediates.noindex/.xcode-version.txt
           # 实测：这一步 463s 里，真正的编译只有约 163s，前面 ~270s 全是 SPM
           # 解析版本（172s 无任何输出）＋ 拉 Readium 那 11 个依赖源码。
           # 把解析结果打印出来，回填成仓库里的 Package.resolved 之后，
