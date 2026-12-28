@@ -3,7 +3,15 @@ name: tests
 on:
   push:
     branches: [master, main]
+    paths-ignore:
+      - 'docs/**'
+      - '**.md'
+      - '.claude/**'
   pull_request:
+    paths-ignore:
+      - 'docs/**'
+      - '**.md'
+      - '.claude/**'
   workflow_dispatch:
 
 concurrency:
@@ -38,6 +46,9 @@ jobs:
   full:
     name: 完整用例（macOS）
     runs-on: macos-15
+    env:
+      # 构建期间不建索引库：CI 里没人用符号索引，纯属拖慢编译
+      COMPILER_INDEX_STORE_ENABLE: NO
     steps:
       - uses: actions/checkout@v4
       - name: 选用 Swift 6 工具链
@@ -46,6 +57,17 @@ jobs:
           swift --version
       - name: swift test（Pure + Core）
         run: swift test --parallel
+      # 这一步和 ios-simulator 共用同一个 key：谁先跑谁把 Readium 的解析结果填进去，
+      # 后面的 iOS 编译就不用再拉一遍依赖（实测「只编译」164s 里相当一部分是拉包）。
+      - name: 缓存 SwiftPM 依赖
+        uses: actions/cache@v4
+        with:
+          path: |
+            build/SourcePackages
+            ~/Library/Caches/org.swift.swiftpm
+            ~/.swiftpm
+          key: spm-${{ hashFiles('Package.swift', 'Packages/FileReaderEPUB/Package.swift') }}
+          restore-keys: spm-
       - name: 生成 Xcode 工程（XcodeGen）
         run: |
           brew install xcodegen

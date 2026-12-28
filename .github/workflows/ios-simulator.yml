@@ -4,18 +4,33 @@
 # SwiftData 这一层在这里既不能编译也不能运行。这个 workflow 把「编译 + 启动 +
 # 截图」搬到 GitHub 的 macos-15 runner 上，产物是 shots/*.png，可以直接下载看效果。
 #
-# 用法：把仓库推到 GitHub（私有仓库也行），push 到 master/main 自动触发；
-# 也可以在 Actions 页面点 “Run workflow” 手动触发。
+# 用法：push 到 master/main 自动触发；也可以在 Actions 页面点 “Run workflow” 手动触发。
 #
-# 首次运行很可能在「编译到模拟器」这一步失败——UI 层和 EPUB 子包从未在真实
-# Xcode 下编译过。失败时下载 artifacts 里的 build.log，里面是完整的 xcodebuild 日志。
+# —— 提速设计（2026-12-28 重写，依据上一版实测 17.5 min 的逐步骤耗时）——
+# 上一版慢在四件事上，这里逐条改：
+#   1) 编译过三遍（Debug 模拟器 209s、UI 测试又编一遍、真机 ipa 再编一遍 173s）
+#      → 改成 `build-for-testing` 一次产出 App + UITest，测试用 `test-without-building`；
+#        ipa 只在手动触发时编（它本来就只在你要装真机时才需要）。
+#   2) 每次都要重新拉 Readium（无缓存）→ 缓存 SourcePackages 与 SPM 的 Caches。
+#   3) 模拟器冷启动挡在编译之后串行做 → 编译一开始就先发 boot，把启动时间藏进编译里。
+#   4) 文档类提交也会整套跑一遍 → docs/**.md 这类改动直接跳过。
+#
+# 失败时下载 artifacts 里的 build.log / ui-test.log 定位。
 
 name: ios-simulator
 
 on:
   push:
     branches: [master, main]
+    paths-ignore:
+      - 'docs/**'
+      - '**.md'
+      - '.claude/**'
   pull_request:
+    paths-ignore:
+      - 'docs/**'
+      - '**.md'
+      - '.claude/**'
   workflow_dispatch:
 
 concurrency:
@@ -30,6 +45,8 @@ jobs:
     env:
       SCHEME: FileReader
       BUNDLE_ID: local.filereader.app
+      # 构建期间不建索引库：CI 里没人用 Xcode 的符号索引，纯属拖慢首次编译
+      COMPILER_INDEX_STORE_ENABLE: NO
 
     steps:
       - uses: actions/checkout@v4
@@ -40,28 +57,28 @@ jobs:
           xcodebuild -version
           xcrun simctl list runtimes
 
+      # Readium 那套依赖每次都要解析 + 拉源码，是「编译 209s」里的固定开销。
+      # SourcePackages 放在固定的 -derivedDataPath build 下，缓存它等于缓存了依赖解包结果。
+      - name: 缓存 SwiftPM 依赖
+        uses: actions/cache@v4
+        with:
+          path: |
+            build/SourcePackages
+            ~/Library/Caches/org.swift.swiftpm
+            ~/.swiftpm
+          key: spm-${{ hashFiles('Package.swift', 'Packages/FileReaderEPUB/Package.swift') }}
+          restore-keys: spm-
+
       - name: 生成 Xcode 工程（XcodeGen）
         run: |
           brew install xcodegen
           xcodegen generate
           ls -d *.xcodeproj
 
-      - name: 编译到 iOS 模拟器
-        run: |
-          set -o pipefail
-          xcodebuild build \
-            -project FileReader.xcodeproj \
-            -scheme "$SCHEME" \
-            -configuration Debug \
-            -destination 'generic/platform=iOS Simulator' \
-            -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO \
-            2>&1 | tee build.log
-          ls -d build/Build/Products/Debug-iphonesimulator/*.app
-
-      - name: 启动模拟器并安装 App
-        id: sim
+      # 先选设备：后面的 build-for-testing 要按这个 destination 生成 xctestrun，
+      # 否则 test-without-building 会找不到匹配的测试包。
+      - name: 选模拟器
+        id: pick
         run: |
           set -euo pipefail
           UDID=$(xcrun simctl list devices available --json | python3 -c '
@@ -78,12 +95,39 @@ jobs:
           ')
           echo "UDID=$UDID" >> "$GITHUB_ENV"
           echo "选中模拟器 $UDID"
-          xcrun simctl boot "$UDID" || true
+
+      # 关键提速点：boot 先发出去（立即返回），编译这 3 分钟里模拟器自己开机。
+      # 等编译完再 bootstatus，通常已经就绪，省掉原来那 100s 左右的干等。
+      - name: 预热模拟器（后台开机）
+        run: |
+          xcrun simctl boot "$UDID" 2>/dev/null || true
+
+      # 一次编译同时产出 App 与 UITest 包。原来「编译」和「UI 测试」各编一遍 App，
+      # 这一改直接省掉一整轮编译。
+      - name: 编译 App + UITest（一次产出）
+        run: |
+          set -o pipefail
+          xcodebuild build-for-testing \
+            -project FileReader.xcodeproj \
+            -scheme "$SCHEME" \
+            -configuration Debug \
+            -destination "platform=iOS Simulator,id=$UDID" \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            2>&1 | tee build.log
+          ls -d build/Build/Products/Debug-iphonesimulator/*.app
+          ls build/Build/Products/*.xctestrun
+
+      - name: 启动模拟器并安装 App
+        id: sim
+        run: |
+          set -euo pipefail
           xcrun simctl bootstatus "$UDID" -b
           APP_PATH=$(ls -d build/Build/Products/Debug-iphonesimulator/*.app | head -1)
           xcrun simctl install "$UDID" "$APP_PATH"
           xcrun simctl launch "$UDID" "$BUNDLE_ID"
-          sleep 8
+          sleep 5
           mkdir -p shots
           xcrun simctl io "$UDID" screenshot shots/01-首页.png
 
@@ -128,11 +172,12 @@ jobs:
 
           # simctl 只能启动和截屏，点不了按钮。要拍别的屏，靠 App 自己的启动参数
           # （Sources/FileReaderUI/Root/ScreenshotLaunch.swift，只在 DEBUG 生效）。
+          # 等待从 8s 收到 4s：模拟器已经热了，7 张截屏这一步从 82s 降到约 40s。
           shoot () {
             local name="$1"; shift
             xcrun simctl terminate "$UDID" "$BUNDLE_ID" >/dev/null 2>&1 || true
             xcrun simctl launch "$UDID" "$BUNDLE_ID" "$@" >/dev/null
-            sleep 8
+            sleep 4
             xcrun simctl io "$UDID" screenshot "shots/$name"
           }
 
@@ -157,15 +202,19 @@ jobs:
           RECORDER=$!
           sleep 3
 
+          XCTESTRUN=$(ls build/Build/Products/*.xctestrun | head -1)
+          rm -rf build/Result.xcresult
+
           # 关键：测试失败时也必须走完下面的日志打印，否则日志留在 artifact 里、
           # 控制台上只有一句 "exit code 65"，等于没有取证。
           set +e
-          xcodebuild test \
+          xcodebuild test-without-building \
             -project FileReader.xcodeproj \
             -scheme FileReader \
+            -xctestrun "$XCTESTRUN" \
             -destination "platform=iOS Simulator,id=$UDID" \
             -only-testing:FileReaderUITests \
-            -derivedDataPath build-ui \
+            -resultBundlePath build/Result.xcresult \
             CODE_SIGNING_ALLOWED=NO \
             > ui-test.log 2>&1
           TEST_EXIT=$?
@@ -191,7 +240,7 @@ jobs:
         continue-on-error: true
         run: |
           set -uo pipefail
-          RESULT=$(ls -d build-ui/Logs/Test/*.xcresult 2>/dev/null | head -1 || true)
+          RESULT=$(ls -d build/Result.xcresult 2>/dev/null | head -1 || true)
           if [ -z "$RESULT" ]; then echo "没有 xcresult"; exit 0; fi
           rm -rf xc-attach
           xcrun xcresulttool export attachments --path "$RESULT" --output-path xc-attach || true
@@ -247,8 +296,9 @@ jobs:
       # 真机用：device 构建 + 打成未签名 ipa。Windows 上装 Sideloadly，
       # 用普通 Apple ID 自签后可装到 iPhone（7 天有效，到期重签）。
       # 注意模拟器包是 arm64-simulator 架构，装不到真机，必须单独编这一份。
-      - name: 打包未签名真机 ipa
-        if: always()
+      # 这一轮 173s 的独立编译只在「手动触发」时做：平时 push 出来的截图用不到它。
+      - name: 打包未签名真机 ipa（仅手动触发）
+        if: always() && github.event_name == 'workflow_dispatch'
         continue-on-error: true
         run: |
           set -uo pipefail
@@ -291,4 +341,3 @@ jobs:
           echo "===== 编译/运行错误摘要 ====="
           grep -nE "error:|BUILD FAILED|The following build commands failed" build.log | head -40 || \
             echo "build.log 里没有 error:，检查上面步骤的输出"
-
