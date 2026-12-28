@@ -118,6 +118,16 @@ jobs:
             2>&1 | tee build.log
           ls -d build/Build/Products/Debug-iphonesimulator/*.app
           ls build/Build/Products/*.xctestrun
+          # 实测：这一步 463s 里，真正的编译只有约 163s，前面 ~270s 全是 SPM
+          # 解析版本（172s 无任何输出）＋ 拉 Readium 那 11 个依赖源码。
+          # 把解析结果打印出来，回填成仓库里的 Package.resolved 之后，
+          # 同样的依赖不必再让 SPM 去 GitHub 上比版本。
+          for f in Packages/FileReaderEPUB/Package.resolved Package.resolved; do
+            if [ -f "$f" ]; then
+              echo "=== 解析结果 $f ==="
+              cat "$f"
+            fi
+          done
 
       - name: 启动模拟器并安装 App
         id: sim
