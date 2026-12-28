@@ -499,13 +499,33 @@ CI 证据：`tests` 51329864014 success（macOS `swift test` + Linux 纯逻辑�
 - `.gitignore` 里原有 `Package.resolved` 规则会把 `ci/spm/Package.resolved` 一起挡掉，
   必须 `git add -f` 或加否定规则，否则 CI 的 `test -f` 立刻失败。
 
-### 还没解决的最大一块
+### 第三轮：缓存编译产物 + 掐掉包图校验（17.5 min → 9.4 min）
 
-「Resolve Package Graph」在缓存命中、`Package.resolved` 已固定的情况下**仍占约 150s**，
-全程无任何输出（不是网络拉包，是 Xcode 自己对 11 个本地 checkout 组图的开销）。
-下一步只有两条路，都还没做（需要用户拍板）：
+前一轮剩下的大头是 `build-for-testing` 里两段没有输出的时间。实测定位后发现是两件事：
 
-1. 缓存 `build/Build`（编译产物 + 增量构建数据库），按依赖 hash 打前缀 key、靠 `restore-keys`
-   命中最近一次构建 —— 预计再省 150s 左右，但缓存陈旧会导致构建结果与源码不一致的风险。
-2. 把「模拟器走查」从 push 触发改成 `workflow_dispatch` / 定时 —— push 反馈只剩
-   `tests`（约 4 min），代价是每次改完要手动点一次才看得到截图。
+1. **xcodebuild 启动到第一行输出之间静默 150–270s** —— 它在做「包图校验/解析」，
+   即使依赖都已缓存、版本已由 `Package.resolved` 固定也一样。
+   → 加 `-disableAutomaticPackageResolution`（依赖已缓存、版本已定，不需要它再解析）。
+   实测这段从 266s 降到 53s。
+2. **真编译约 230s** —— 每次从零编。
+   → 缓存 `build/Build/Intermediates.noindex` + `build/Build/Products`：
+   key 带「Xcode 版本 + 依赖 hash + 源码 hash」，`restore-keys` 用「Xcode 版本 + 依赖 hash -」前缀，
+   源码一改就命中最近一次产物、只重编改动文件（实测本次只编 14 个文件，95s）。
+
+**缓存不能污染结论**（用户明确要求：靠 CI 截图验收）。所以缓存只是加速手段，加了两道闸：
+
+- 产物里写 `.xcode-version.txt` 版本标记（放在被缓存的目录内，否则归档后丢失）；
+- 恢复后校验：标记缺失、或标记与当前 Xcode 版本不一致 → `rm -rf build/Build` 整块丢弃重编。
+
+最终实测（run `52252034554`，全绿，两块缓存都命中）：
+
+| 步骤 | 基线 | 现在 |
+|---|---|---|
+| 编译 App + UITest | 209s + 170s（两次编） | **261s**（含 53s 启动 + 44s 解析 + 95s 增量编） |
+| 起模拟器并安装 | 212s | 36s |
+| 截图 | 82s | 44s |
+| UI 点击走查 | 320s | 152s |
+| 打真机 ipa | 173s | 跳过 |
+| **job 总计** | **17.5 min** | **约 9.4 min** |
+
+缓存没命中（首次 / 缓存被淘汰 / 换了 Xcode）时仍是一次全量编，约 12–13 min。
