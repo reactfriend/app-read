@@ -19,3 +19,6 @@ Package.resolved
 # 模拟器截图与编译日志：CI artifact 里取，不入库
 shots/
 shots2/
+
+# CI 固定依赖版本用：实测解析出来的 pins，不是本地随机产物，必须进仓库
+!ci/spm/Package.resolved
