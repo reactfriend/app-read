@@ -75,6 +75,18 @@ jobs:
           xcodegen generate
           ls -d *.xcodeproj
 
+      # 固定依赖版本：不固定的话 SPM 每次都要去比对 11 个远程仓库的 tag，
+      # 实测这一段在编译步骤里占了约 163s，且完全没有输出（看着像卡住）。
+      # ci/spm/Package.resolved 是从实测解析结果回填的，版本与 revision 都是真的。
+      - name: 回填 Package.resolved（跳过 SPM 版本比对）
+        run: |
+          set -euo pipefail
+          test -f ci/spm/Package.resolved
+          mkdir -p FileReader.xcodeproj/project.xcworkspace/xcshareddata/swiftpm
+          cp ci/spm/Package.resolved FileReader.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+          cp ci/spm/Package.resolved Packages/FileReaderEPUB/Package.resolved
+          python3 -c 'import json;d=json.load(open("ci/spm/Package.resolved"));print("pins:",len(d["pins"]))'
+
       # 先选设备：后面的 build-for-testing 要按这个 destination 生成 xctestrun，
       # 否则 test-without-building 会找不到匹配的测试包。
       - name: 选模拟器

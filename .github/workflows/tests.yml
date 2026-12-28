@@ -72,6 +72,13 @@ jobs:
         run: |
           brew install xcodegen
           xcodegen generate
+      - name: 回填 Package.resolved（跳过 SPM 版本比对）
+        run: |
+          set -euo pipefail
+          test -f ci/spm/Package.resolved
+          mkdir -p FileReader.xcodeproj/project.xcworkspace/xcshareddata/swiftpm
+          cp ci/spm/Package.resolved FileReader.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+          cp ci/spm/Package.resolved Packages/FileReaderEPUB/Package.resolved
       - name: 编译到 iOS 模拟器（只编译）
         run: |
           set -o pipefail
