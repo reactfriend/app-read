@@ -119,12 +119,15 @@ jobs:
       - name: 编译 App + UITest（一次产出）
         run: |
           set -o pipefail
+          # -onlyUsePackageVersionsFromResolvedFile：只按 Package.resolved 里的固定版本
+          # 组图，不去远程比对版本（实测那一段 185s 且无任何输出）。
           xcodebuild build-for-testing \
             -project FileReader.xcodeproj \
             -scheme "$SCHEME" \
             -configuration Debug \
             -destination "platform=iOS Simulator,id=$UDID" \
             -derivedDataPath build \
+            -onlyUsePackageVersionsFromResolvedFile \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             2>&1 | tee build.log
