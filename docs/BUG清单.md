@@ -472,3 +472,40 @@ CI 证据：`tests` 51329864014 success（macOS `swift test` + Linux 纯逻辑�
 | B27、B28、B30、B31、B32、B33、B35、B36 | 需 UI 或 SwiftData，本机只能做代码级判定；B33/B35 的规则部分可下沉纯层后测 |
 
 
+
+## G. CI 提速：改了什么、实测多少（2026-12-28）
+
+用户诉求是「GitHub 打包太慢」。基线 run `51773033592`（job 17.5 min）的逐步骤耗时是
+编译 209s / 起模拟器并安装 212s / 塞文件截图 82s / UI 走查 320s / 打 ipa 173s。
+据此做了八处改动，全部有实测对齐：
+
+| 改动 | 依据 | 效果（实测） |
+|---|---|---|
+| `build-for-testing` 一次产出 App + UITest，UI 测试改 `test-without-building` | 原来「编译」与「UI 测试」各编一遍 App | 编译合并为一段，不再重复编 App |
+| 缓存 `build/SourcePackages` + `~/.swiftpm` + SPM Caches（与 tests 同 key） | 原来每次都拉 Readium 那 11 个依赖 | 缓存 559MB，命中后 restore 约 15s |
+| 编译前先 `simctl boot`（立即返回），`bootstatus` 挪到编译之后 | 冷启动 212s 全程串行挡在编译后 | 212s → 31s |
+| 截图前等待 8s → 4s | 该步 82s 里大半是空等 | 82s → 51s |
+| 真机 ipa 仅 `workflow_dispatch` 时编 | 平时不需要装真机 | 173s → 跳过 |
+| 两个 workflow 加 `paths-ignore: docs/** **.md .claude/**` | 文档提交也整套跑 | 文档提交不再触发 |
+| `COMPILER_INDEX_STORE_ENABLE: NO` | CI 没人用符号索引 | 并入编译耗时 |
+| 回填 `ci/spm/Package.resolved` + `-onlyUsePackageVersionsFromResolvedFile` | 实测「Resolve Package Graph」静默占 185s | 411s → 383s（约 -30s） |
+
+结果：job 从 **17.5 min → 约 12.9 min**（run `52217127422`，全绿，产出 `simulator-shots` 30MB）。
+
+### 两个坑（下次别再踩）
+
+- `xcodebuild test-without-building` **不能同时**带 `-xctestrun` 与 `-project`/`-scheme`，
+  否则直接 `exit 78`，且只在 13s 内失败，看起来像「测试跑不起来」。
+- `.gitignore` 里原有 `Package.resolved` 规则会把 `ci/spm/Package.resolved` 一起挡掉，
+  必须 `git add -f` 或加否定规则，否则 CI 的 `test -f` 立刻失败。
+
+### 还没解决的最大一块
+
+「Resolve Package Graph」在缓存命中、`Package.resolved` 已固定的情况下**仍占约 150s**，
+全程无任何输出（不是网络拉包，是 Xcode 自己对 11 个本地 checkout 组图的开销）。
+下一步只有两条路，都还没做（需要用户拍板）：
+
+1. 缓存 `build/Build`（编译产物 + 增量构建数据库），按依赖 hash 打前缀 key、靠 `restore-keys`
+   命中最近一次构建 —— 预计再省 150s 左右，但缓存陈旧会导致构建结果与源码不一致的风险。
+2. 把「模拟器走查」从 push 触发改成 `workflow_dispatch` / 定时 —— push 反馈只剩
+   `tests`（约 4 min），代价是每次改完要手动点一次才看得到截图。
