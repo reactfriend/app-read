@@ -15,6 +15,8 @@ final class EpubReaderModel: ObservableObject {
 
     enum Phase: Equatable {
         case loading
+        /// 目录已可读、正文还在初始化（T6：先出目录，慢书不用干等转圈）
+        case outline
         case ready
         case failed(String)
     }
@@ -37,6 +39,8 @@ final class EpubReaderModel: ObservableObject {
     private var bookmarkStore: EpubBookmarkStore?
     private var bookmarkKey = ""
     /// 最新位置：引擎每翻一页会回调多次，落库防抖，退出时强制写一次
+    /// 打开阶段的章节跳转请求：正文还没建好时先记着，就绪后立刻执行
+    private var pendingLink: ReadiumShared.Link?
     private var latestLocation: EpubLocation?
     /// 当前章节名，加书签时一起存，书签列表才有可读的标题
     private var latestChapterTitle: String?
@@ -56,6 +60,13 @@ final class EpubReaderModel: ObservableObject {
             self.publication = publication
             title = publication.metadata.title ?? fileURL.deletingPathExtension().lastPathComponent
 
+            // T6：目录来自 OPF manifest，不需要排版就能读。
+            // 先把它摆出来，让慢书在正文初始化期间也能挑章，而不是只盯着转圈。
+            if !toc.isEmpty {
+                phase = .outline
+                await Task.yield()
+            }
+
             // 续读：精确位置优先，坏了退回比例，两边都没有就从头开始
             let saved = session.epubLocation(for: fileURL)
             var initialLocator: Locator?
@@ -74,6 +85,12 @@ final class EpubReaderModel: ObservableObject {
             // 只刷「读过」这一笔；位置由回调写，避免刚打开就把上次的位置覆盖成 0
             session.markOpened(fileURL: fileURL, epubLocation: saved ?? EpubLocation(totalProgression: 0))
             phase = .ready
+
+            // 用户在目录里先点的那一章：正文刚就绪，这里补上那次跳转
+            if let pending = pendingLink {
+                pendingLink = nil
+                _ = await navigator.go(to: pending, options: NavigatorGoOptions(animated: false))
+            }
         } catch {
             phase = .failed((error as? LocalizedError)?.errorDescription ?? "EPUB 打开失败：\(error.localizedDescription)")
         }
@@ -280,7 +297,11 @@ final class EpubReaderModel: ObservableObject {
     }
 
     func go(to entry: TOCEntry) {
-        guard let navigator else { return }
+        guard let navigator else {
+            // 目录先出时正文还没建好：先记下这一章，就绪后补跳
+            pendingLink = entry.link
+            return
+        }
         Task { @MainActor in
             _ = await navigator.go(to: entry.link, options: NavigatorGoOptions(animated: true))
         }

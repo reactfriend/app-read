@@ -38,6 +38,8 @@ public struct EpubReaderView: View {
     @State private var isSearching = false
     @State private var searchQuery = ""
     @State private var searchTask: Task<Void, Never>?
+    /// T6：目录先出时用户点下的那一章，正文就绪前在这里挂着提示
+    @State private var pendingChapterTitle: String?
 
     public init(fileURL: URL) {
         self.fileURL = fileURL
@@ -54,6 +56,9 @@ public struct EpubReaderView: View {
 
             case let .failed(message):
                 failed(message)
+
+            case .outline:
+                outlineScreen
 
             case .ready:
                 if let navigator = model.navigator {
@@ -94,6 +99,9 @@ public struct EpubReaderView: View {
             }
         }
         .task { await prepare() }
+        .onChange(of: model.phase) { _, newValue in
+            if newValue == .ready { pendingChapterTitle = nil }
+        }
         .onDisappear {
             model.flush()
             brightness.restore()
@@ -154,6 +162,61 @@ public struct EpubReaderView: View {
     }
 
     // MARK: - 底部工具条
+
+    // MARK: - 目录先出（T6）
+
+    /// 正文还在初始化时的目录页：章节来自 OPF，不需要排版就能显示。
+    /// 点一章先排队，正文就绪后补跳；不想等也可以直接返回。
+    private var outlineScreen: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: Tokens.Spacing.s) {
+                ProgressView()
+                    .controlSize(.small)
+                Text("正文加载中，目录可以先看")
+                    .font(Tokens.textStyle(.caption))
+                    .foregroundStyle(Tokens.UI.secondaryLabel)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, Tokens.Spacing.xl)
+            .padding(.vertical, Tokens.Spacing.s)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("epub.outlineLoading")
+
+            List(model.toc) { entry in
+                Button {
+                    model.go(to: entry)
+                    pendingChapterTitle = entry.title
+                } label: {
+                    Text(entry.title)
+                        .font(Tokens.textStyle(.body))
+                        .foregroundStyle(Tokens.UI.label)
+                        .padding(.leading, CGFloat(entry.depth) * Tokens.Spacing.s)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .frame(minHeight: Tokens.minHitTarget)
+            }
+            .listStyle(.plain)
+
+            if let pendingChapterTitle {
+                Text("正文就绪后跳到「\(pendingChapterTitle)」")
+                    .font(Tokens.textStyle(.caption))
+                    .foregroundStyle(Tokens.UI.secondaryLabel)
+                    .padding(.horizontal, Tokens.Spacing.l)
+                    .padding(.vertical, Tokens.Spacing.s)
+                    .frame(maxWidth: .infinity)
+                    .background(.regularMaterial)
+                    .overlay(alignment: .top) { Divider() }
+                    .transition(.opacity)
+            }
+        }
+        .background(Tokens.UI.background)
+        .overlay(alignment: .topLeading) {
+            chromeButton("返回", systemImage: "chevron.left") { dismiss() }
+                .padding(Tokens.Spacing.s)
+        }
+    }
 
     private var bottomBar: some View {
         VStack(spacing: 0) {
