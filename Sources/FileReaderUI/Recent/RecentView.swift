@@ -141,11 +141,19 @@ public struct RecentView: View {
                 isDirectory: $0.isDirectory
             )
         }
-        _ = PersistenceCascade.reconcile(
+        let reconciled = PersistenceCascade.reconcile(
             rootURL: documents,
             context: modelContext,
-            preserving: restorable
+            preserving: restorable,
+            identity: { FileIdentityHasher.bookID(of: $0) }
         )
+        // 指纹重指向：并把书签 / 画线 / 文件级设置迁到新路径（T2）
+        if !reconciled.repointed.isEmpty {
+            let settings = SettingsStore()
+            for pair in reconciled.repointed {
+                settings.rekey(relativePath: pair.from, to: pair.to)
+            }
+        }
         reload()
     }
 

@@ -108,6 +108,71 @@ final class PersistenceTests: XCTestCase {
         XCTAssertEqual(result.removedRecent, 1)
     }
 
+    // MARK: - 内容指纹重指向（T2）
+
+    func testReconcileRepointsRecordByContentIdentity() throws {
+        let context = try makeContext()
+        try writeFile("新目录/年报.pdf")   // 书只是换了位置（改名 / 换设备 / iCloud 重排目录）
+        context.insert(RecentFile(
+            relativePath: "旧目录/年报.pdf",
+            displayName: "年报.pdf",
+            lastPageIndex: 7,
+            pageCount: 40,
+            bookID: "123-head-tail"
+        ))
+        try context.save()
+
+        let result = PersistenceCascade.reconcile(
+            rootURL: temporaryRoot,
+            context: context,
+            identity: { _ in "123-head-tail" }
+        )
+
+        XCTAssertEqual(result.repointed.map { "\($0.from)->\($0.to)" }, ["旧目录/年报.pdf->新目录/年报.pdf"])
+        XCTAssertEqual(result.removedRecent, 0)
+        let rows = try context.fetch(FetchDescriptor<RecentFile>())
+        XCTAssertEqual(rows.map(\.relativePath), ["新目录/年报.pdf"])
+        // 读到第几页不能因为搬家丢掉
+        XCTAssertEqual(rows.first?.lastPageIndex, 7)
+    }
+
+    func testReconcileDeletesWhenIdentityMatchesSeveralFiles() throws {
+        let context = try makeContext()
+        // 两本内容完全一样（例如同一份文件复制了两份）：认不出是哪本，宁可删记录也不乱接
+        try writeFile("副本 A.pdf")
+        try writeFile("副本 B.pdf")
+        context.insert(RecentFile(relativePath: "原件.pdf", displayName: "原件.pdf", bookID: "dup"))
+        try context.save()
+
+        let result = PersistenceCascade.reconcile(
+            rootURL: temporaryRoot,
+            context: context,
+            identity: { _ in "dup" }
+        )
+
+        XCTAssertTrue(result.repointed.isEmpty)
+        XCTAssertEqual(result.removedRecent, 1)
+    }
+
+    func testReconcileNeverRepointsOntoATrackedFile() throws {
+        let context = try makeContext()
+        try writeFile("在书架上的.pdf")
+        context.insert(RecentFile(relativePath: "在书架上的.pdf", displayName: "在书架上的.pdf", bookID: "same"))
+        context.insert(RecentFile(relativePath: "搬走了.pdf", displayName: "搬走了.pdf", bookID: "same"))
+        try context.save()
+
+        let result = PersistenceCascade.reconcile(
+            rootURL: temporaryRoot,
+            context: context,
+            identity: { _ in "same" }
+        )
+
+        // 已被别的记录占用的路径不能当目标，否则两条记录抢同一个唯一键
+        XCTAssertTrue(result.repointed.isEmpty)
+        XCTAssertEqual(result.removedRecent, 1)
+        XCTAssertEqual(try context.fetch(FetchDescriptor<RecentFile>()).map(\.relativePath), ["在书架上的.pdf"])
+    }
+
     // MARK: - 最近阅读模型
 
     func testProgressUsesFirstPageAsNonZero() {

@@ -169,33 +169,39 @@ public struct EpubReaderView: View {
             .padding(.horizontal, Tokens.Spacing.l)
             .padding(.top, Tokens.Spacing.s)
 
-            HStack(spacing: Tokens.Spacing.xxs) {
-                chromeButton("返回", systemImage: "chevron.left") { dismiss() }
-                chromeButton("字号大小", systemImage: "textformat.size") { showSettings = true }
-                chromeButton("目录", systemImage: "list.bullet") { showTOC = true }
-                    .disabled(model.toc.isEmpty)
-                chromeButton("搜索", systemImage: "magnifyingglass") { showSearch = true }
-                // 书签：已加是实心，未加是空心——同一位置只可能有一种状态，图标直接说清楚
-                chromeButton(
-                    model.isCurrentBookmarked ? "取消书签" : "加书签",
-                    systemImage: model.isCurrentBookmarked ? "bookmark.fill" : "bookmark"
-                ) {
+            // T5：项由能力表生成——EPUB 没有自绘画线，多一个「一按即加书签」
+            FRReaderToolbar(
+                items: ReaderToolbar.items(
+                    .epub,
+                    engine: .epub,
+                    state: ReaderToolbarState(
+                        isBookmarked: model.isCurrentBookmarked,
+                        isOutlineEnabled: !model.toc.isEmpty,
+                        isBookmarksEnabled: !model.bookmarks.isEmpty
+                    )
+                ),
+                labelColor: Tokens.UI.label,
+                surfaceColor: Tokens.UI.background,
+                drawsChrome: false
+            ) { kind in
+                switch kind {
+                case .textSettings: showSettings = true
+                case .outline: showTOC = true
+                case .search: showSearch = true
+                case .bookmarkToggle:
                     let on = model.toggleBookmark()
                     flash(on ? "已加书签" : "已取消书签")
+                case .bookmarks: showBookmarks = true
+                case .highlight, .annotations: break
                 }
-                chromeButton(
-                    "书签列表",
-                    systemImage: "bookmark.circle",
-                    isEnabled: !model.bookmarks.isEmpty
-                ) { showBookmarks = true }
-                Spacer(minLength: 0)
+            } leading: {
+                chromeButton("返回", systemImage: "chevron.left") { dismiss() }
+            } trailing: {
                 Text(model.title.isEmpty ? fileURL.lastPathComponent : model.title)
                     .font(Tokens.textStyle(.caption))
                     .foregroundStyle(Tokens.UI.secondaryLabel)
                     .lineLimit(1)
             }
-            .padding(.horizontal, Tokens.Spacing.s)
-            .frame(height: Tokens.toolbarHeight)
         }
         .frame(maxWidth: .infinity)
         .background(.regularMaterial)

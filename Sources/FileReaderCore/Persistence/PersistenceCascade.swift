@@ -10,11 +10,27 @@ import FileReaderPure
 public enum PersistenceCascade {
 
     public struct ReconcileResult: Equatable, Sendable {
+
+        /// 一条「记录从旧路径搬到新路径」的重指向，调用方据此迁移书签 / 画线 / 文件级设置。
+        public struct Repoint: Equatable, Sendable {
+            public let from: String
+            public let to: String
+
+            public init(from: String, to: String) {
+                self.from = from
+                self.to = to
+            }
+        }
+
         public let removedRecent: Int
         public let removedPending: Int
+        /// 靠内容指纹把「路径消失但文件还在别处」的记录搬到新路径上的明细（T2）。
+        public let repointed: [Repoint]
 
-        public var total: Int { removedRecent + removedPending }
-        public var isEmpty: Bool { total == 0 }
+        public var repointedRecent: Int { repointed.count }
+        public var removed: Int { removedRecent + removedPending }
+        public var total: Int { removed }
+        public var isEmpty: Bool { removed == 0 && repointed.isEmpty }
     }
 
     // MARK: - 级联删除
@@ -117,21 +133,54 @@ public enum PersistenceCascade {
         }
     }
 
+    /// 启动对账。
+    ///
+    /// 路径不存在时先看内容指纹：库里记着 `bookID`、而库中某个**还没被任何记录占用**的文件
+    /// 指纹与它相同，说明这本书只是换了位置（改名、换设备、iCloud 重排目录），
+    /// 就把记录重指向新路径，读到第几页一并保住（T2）。
+    /// 指纹算不出来、没有匹配、或匹配到多个候选（认不出是哪本）时才删记录。
+    /// - Parameter identity: 给定文件 URL 返回 `bookID`；nil 表示不做指纹追踪。
     @discardableResult
     public static func reconcile(
         rootURL: URL,
         context: ModelContext,
         preserving: [PreservedPath] = [],
+        identity: ((URL) -> String?)? = nil,
         fileManager: FileManager = .default
     ) -> ReconcileResult {
         let existing = existingRelativePaths(under: rootURL, fileManager: fileManager)
+        let allRecents = recents(in: context)
 
         func isPreserved(_ path: String) -> Bool {
             preserving.contains { matches(path, key: $0.relativePath, isDirectory: $0.isDirectory) }
         }
 
+        let orphans = allRecents.filter { !existing.contains($0.relativePath) && !isPreserved($0.relativePath) }
+
+        // 已被现存记录占用的路径不能当重指向目标；只有真的出现带指纹的孤儿才去算哈希
+        var candidates: [String: [String]] = [:]
+        if let identity, orphans.contains(where: { $0.bookID != nil }) {
+            let claimed = Set(allRecents.map(\.relativePath))
+            for path in existing.subtracting(claimed) {
+                let url = rootURL.appendingPathComponent(path)
+                guard let bookID = identity(url) else { continue }
+                candidates[bookID, default: []].append(path)
+            }
+        }
+
         var removedRecent = 0
-        for row in recents(in: context) where !existing.contains(row.relativePath) && !isPreserved(row.relativePath) {
+        var repointed: [ReconcileResult.Repoint] = []
+        var usedTargets: Set<String> = []
+        for row in orphans {
+            if let bookID = row.bookID,
+               let paths = candidates[bookID], paths.count == 1,
+               let target = paths.first, !usedTargets.contains(target) {
+                repointed.append(ReconcileResult.Repoint(from: row.relativePath, to: target))
+                row.relativePath = target
+                row.displayName = URL(fileURLWithPath: target).lastPathComponent
+                usedTargets.insert(target)
+                continue
+            }
             context.delete(row)
             removedRecent += 1
         }
@@ -142,8 +191,12 @@ public enum PersistenceCascade {
             removedPending += 1
         }
 
-        if removedRecent + removedPending > 0 { save(context) }
-        return ReconcileResult(removedRecent: removedRecent, removedPending: removedPending)
+        if removedRecent + removedPending + repointed.count > 0 { save(context) }
+        return ReconcileResult(
+            removedRecent: removedRecent,
+            removedPending: removedPending,
+            repointed: repointed
+        )
     }
 
     /// 文件库下现存的所有**文件**相对路径。`.trash` 是隐藏目录，默认被跳过。

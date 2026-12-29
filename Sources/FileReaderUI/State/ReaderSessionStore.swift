@@ -39,6 +39,64 @@ public final class ReaderSessionStore {
         PathRelation.relativePath(of: fileURL, in: rootURL)
     }
 
+    /// 这本书的内容指纹（T2）：行里没有就现算并回写。
+    ///
+    /// 回写失败（读不到文件、算不出哈希）只返回这时的 nil，不影响打开书。
+    public func bookID(for fileURL: URL) -> String? {
+        let path = relativePath(of: fileURL)
+        guard !path.isEmpty else { return nil }
+        if let row = recent(path), let stored = row.bookID { return stored }
+        guard let computed = FileIdentityHasher.bookID(of: fileURL) else { return nil }
+        let row = recentOrCreate(path: path, displayName: fileURL.lastPathComponent)
+        row.bookID = computed
+        save()
+        return computed
+    }
+
+    // MARK: - 统一锚点（T1）
+
+    /// 上次读到的位置。新记录读 `anchorJSON`，老记录按旧字段兜底。
+    public func anchor(for fileURL: URL, engine: ReadingAnchor.Engine) -> ReadingAnchor? {
+        let path = relativePath(of: fileURL)
+        guard !path.isEmpty, let row = recent(path) else { return nil }
+        if let stored = ReadingAnchor.decode(row.anchorJSON), stored.engine == engine {
+            return stored
+        }
+        switch engine {
+        case .text, .pdf:
+            return ReadingAnchor.legacy(
+                engine: engine,
+                pageIndex: row.pageCount > 0 ? row.lastPageIndex : nil,
+                pageCount: row.pageCount
+            )
+        case .epub:
+            return ReadingAnchor.epub(locatorJSON: row.epubLocatorJSON, totalProgression: row.totalProgression)
+        }
+    }
+
+    /// 写锚点。旧字段同步维护，别让「第 x / y 页」和最近阅读的百分比显示退化。
+    public func setAnchor(_ anchor: ReadingAnchor, for fileURL: URL) {
+        let path = relativePath(of: fileURL)
+        guard !path.isEmpty else { return }
+        let row = recentOrCreate(path: path, displayName: fileURL.lastPathComponent)
+        row.anchorJSON = anchor.jsonString
+        switch anchor.engine {
+        case .text:
+            // TXT 的页码与字符偏移一起写（见 `updateProgress`），这里只存锚点
+            break
+        case .pdf:
+            if let page = anchor.page, let total = anchor.pageCount {
+                row.lastPageIndex = page
+                row.pageCount = total
+            }
+        case .epub:
+            if let json = anchor.epubLocatorJSON { row.epubLocatorJSON = json }
+            row.totalProgression = anchor.progression
+        }
+        row.lastOpenedAt = Date()
+        save()
+    }
+
     // MARK: - 最近阅读
 
     /// 打开文件时调用：插入或刷新记录。
@@ -51,6 +109,8 @@ public final class ReaderSessionStore {
         row.displayName = fileURL.lastPathComponent
         row.byteSize = byteSize(of: fileURL)
         row.lastOpenedAt = Date()
+        // 第一次打开时补内容指纹：之后换路径也能靠它把阅读记忆接回去（T2）
+        if row.bookID == nil { row.bookID = FileIdentityHasher.bookID(of: fileURL) }
         if let pageIndex { row.lastPageIndex = max(0, pageIndex) }
         if let pageCount { row.pageCount = max(0, pageCount) }
 
@@ -68,14 +128,28 @@ public final class ReaderSessionStore {
     }
 
     /// 翻页时调用。记录不存在会补一条（例如从最近阅读直接恢复进度）。
-    public func updateProgress(fileURL: URL, pageIndex: Int, pageCount: Int) {
+    ///
+    /// - Parameter charOffset: TXT 当前页**页首字符在整篇里的 UTF-16 偏移**（T1）。
+    ///   有了它，改字号重排后能回到同一句话；页面类型传 nil，按页码记。
+    public func updateProgress(fileURL: URL, pageIndex: Int, pageCount: Int, charOffset: Int? = nil) {
         let path = relativePath(of: fileURL)
         guard !path.isEmpty else { return }
 
+        let index = max(0, pageIndex)
+        let total = max(0, pageCount)
         let row = recentOrCreate(path: path, displayName: fileURL.lastPathComponent)
-        row.lastPageIndex = max(0, pageIndex)
-        row.pageCount = max(0, pageCount)
+        row.lastPageIndex = index
+        row.pageCount = total
         row.lastOpenedAt = Date()
+
+        let progression: Double? = total > 0
+            ? Double(min(index, total - 1) + 1) / Double(total)
+            : nil
+        if let charOffset {
+            row.anchorJSON = ReadingAnchor.text(charOffset: charOffset, progression: progression)?.jsonString
+        } else if fileURL.pathExtension.lowercased() == "pdf" {
+            row.anchorJSON = ReadingAnchor.pdf(page: index, pageCount: total)?.jsonString
+        }
         save()
     }
 
@@ -91,6 +165,7 @@ public final class ReaderSessionStore {
         row.displayName = fileURL.lastPathComponent
         row.byteSize = byteSize(of: fileURL)
         row.lastOpenedAt = Date()
+        if row.bookID == nil { row.bookID = FileIdentityHasher.bookID(of: fileURL) }
         // 首次打开（还没有记录位置）时把起点写进去，让「最近阅读」立刻有进度可显示
         if row.totalProgression == nil {
             row.epubLocatorJSON = epubLocation.locatorJSON
@@ -119,6 +194,10 @@ public final class ReaderSessionStore {
         let row = recentOrCreate(path: path, displayName: fileURL.lastPathComponent)
         row.epubLocatorJSON = epubLocation.locatorJSON
         row.totalProgression = epubLocation.totalProgression
+        row.anchorJSON = ReadingAnchor.epub(
+            locatorJSON: epubLocation.locatorJSON,
+            totalProgression: epubLocation.totalProgression
+        )?.jsonString
         row.lastOpenedAt = Date()
         save()
     }

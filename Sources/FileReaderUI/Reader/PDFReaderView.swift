@@ -353,56 +353,38 @@ public struct PDFReaderView: View {
         let annotationsVisible = controller.isAnnotationDisplayEnabled
         let _ = chromeRevision
         let marked = bookmarks.isBookmarked(page: currentPageIndex, for: bookmarkKey)
+        // T5：项由能力表生成——PDF 比 TXT 多「显示注释」
+        let items = ReaderToolbar.items(
+            .pdf,
+            engine: .pdf,
+            state: ReaderToolbarState(
+                isBookmarked: marked,
+                isInking: isInking,
+                annotationsVisible: annotationsVisible
+            )
+        )
 
-        HStack(spacing: Tokens.Spacing.xxs) {
-            toolbarButton("字号大小", systemImage: "textformat.size") {
-                showPanel = true
-            }
-
-            toolbarButton("目录", systemImage: "list.bullet.indent") {
-                showOutline = true
-            }
-
-            toolbarButton("搜索", systemImage: "magnifyingglass") {
-                showSearch = true
-            }
-
-            toolbarButton(
-                isInking ? "结束画线" : "画线",
-                systemImage: isInking ? "pencil.tip.crop.circle.fill" : "pencil.tip.crop.circle"
-            ) {
-                toggleInking()
-            }
-
-            toolbarButton(
-                annotationsVisible ? "隐藏注释" : "显示注释",
-                systemImage: annotationsVisible ? "eye.slash" : "eye"
-            ) {
+        FRReaderToolbar(
+            items: items,
+            labelColor: palette.label,
+            surfaceColor: palette.surface
+        ) { kind in
+            switch kind {
+            case .textSettings: showPanel = true
+            case .outline: showOutline = true
+            case .search: showSearch = true
+            case .highlight: toggleInking()
+            case .annotations:
                 controller.setAnnotationsHidden(annotationsVisible)
                 chromeRevision += 1
-            }
-
-            toolbarButton(
-                marked ? "书签（当前页已加）" : "书签",
-                systemImage: marked ? "bookmark.fill" : "bookmark"
-            ) {
+            case .bookmarks:
                 // 书签按钮打开面板：面板里既能跳、也能加/删当前页，比「点一下就静默加」可发现
                 showBookmarks = true
+            case .bookmarkToggle: break
             }
-
-            Spacer(minLength: 0)
-
+        } trailing: {
             pageIndicator(palette: palette)
         }
-        .padding(.horizontal, Tokens.Spacing.s)
-        .frame(height: Tokens.toolbarHeight)
-        .frame(maxWidth: .infinity)
-        .foregroundStyle(palette.label)
-        .background(.regularMaterial)
-        .overlay(alignment: .top) {
-            Divider()
-        }
-        .transition(.move(edge: .bottom).combined(with: .opacity))
     }
 
     /// 页码胶囊（B20）：`3 / 12`，点一下可以跳页。
@@ -499,21 +481,6 @@ public struct PDFReaderView: View {
         }
         .padding(.horizontal, Tokens.Spacing.m)
         .padding(.top, Tokens.Spacing.xs)
-    }
-
-    private func toolbarButton(
-        _ label: String,
-        systemImage: String,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            Image(systemName: systemImage)
-                .font(Tokens.textStyle(.body))
-                .frame(width: Tokens.minHitTarget, height: Tokens.minHitTarget)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(label)
     }
 
     // MARK: - 浮动工具条定位

@@ -3,8 +3,9 @@ import SwiftData
 
 /// 文档 §5「最近阅读」：真实打开记录，不是「按修改时间猜」。
 ///
-/// 主键是相对文件库根的路径；改名 / 移动后旧记录会在启动对账时清掉，
-/// 不做「按内容指纹追踪」，避免把两本同名同大小的文件认成一本。
+/// 主键是相对文件库根的路径，但路径不是身份：`bookID` 记内容指纹（T2），
+/// 启动对账发现「路径不在了、文件还在别处」时按它重指向，
+/// 换设备 / 重装 / iCloud 换目录后仍能接上上次读到哪。
 @Model
 public final class RecentFile {
 
@@ -20,6 +21,11 @@ public final class RecentFile {
     public var epubLocatorJSON: String?
     /// EPUB 整本书进度 0…1；JSON 失效时靠它按比例回去。非 EPUB 恒为 nil。
     public var totalProgression: Double?
+    /// 内容指纹（`FileIdentity.bookID`）。旧记录第一次打开时补写。
+    public var bookID: String?
+    /// 统一锚点（`ReadingAnchor` 的 JSON，T1）。TXT 是字符偏移、PDF 是页码、EPUB 是 Locator。
+    /// nil 表示这条记录还没迁移，读的时候按旧字段兜底。
+    public var anchorJSON: String?
 
     public init(
         relativePath: String,
@@ -29,7 +35,9 @@ public final class RecentFile {
         pageCount: Int = 0,
         byteSize: Int64 = 0,
         epubLocatorJSON: String? = nil,
-        totalProgression: Double? = nil
+        totalProgression: Double? = nil,
+        bookID: String? = nil,
+        anchorJSON: String? = nil
     ) {
         self.relativePath = relativePath
         self.displayName = displayName
@@ -39,6 +47,8 @@ public final class RecentFile {
         self.byteSize = byteSize
         self.epubLocatorJSON = epubLocatorJSON
         self.totalProgression = totalProgression
+        self.bookID = bookID
+        self.anchorJSON = anchorJSON
     }
 }
 

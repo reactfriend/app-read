@@ -112,11 +112,16 @@ public struct RootTabView: View {
                 isDirectory: $0.isDirectory
             )
         }
-        _ = PersistenceCascade.reconcile(
+        let reconciled = PersistenceCascade.reconcile(
             rootURL: documents,
             context: modelContext,
-            preserving: restorable
+            preserving: restorable,
+            identity: { FileIdentityHasher.bookID(of: $0) }
         )
+        // 内容指纹把记录搬到新路径后，书签 / 画线 / 文件级设置跟着一起走（T2）
+        for pair in reconciled.repointed {
+            settings.rekey(relativePath: pair.from, to: pair.to)
+        }
 
         isReady = true
         applyScreenshotRoute()

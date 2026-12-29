@@ -37,6 +37,9 @@ public struct TXTReaderView: View {
     /// 最近一次量到的可用页面积：改字号/字体/页边距时按它重排，不必再读 GeometryReader
     @State private var lastPageSize: CGSize = .zero
 
+    /// 首次分页前待恢复的字符偏移（T1）：续读、改字号都靠它回到同一句话
+    @State private var pendingOffset: Int?
+
     @State private var showToolbar = true
     @State private var showSettings = false
     @State private var showFind = false
@@ -251,55 +254,30 @@ public struct TXTReaderView: View {
         .padding(.top, Tokens.Spacing.xs)
     }
 
+    /// 底部工具条（T5）：项由能力表生成，这里只声明「TXT 支持哪些能力」并接收点击。
     private var toolbar: some View {
-        HStack(spacing: Tokens.Spacing.xxs) {
-            toolbarButton("字号大小", systemImage: "textformat.size") { showSettings = true }
-            toolbarButton("目录", systemImage: "list.bullet") { showOutline = true }
-            toolbarButton("搜索", systemImage: "magnifyingglass") { showFind = true }
-            highlightButton
-
-            let marked = bookmarks.isBookmarked(page: currentPage, for: bookmarkKey)
-            toolbarButton(
-                marked ? "书签（当前页已加）" : "书签",
-                systemImage: marked ? "bookmark.fill" : "bookmark"
-            ) {
-                showBookmarks = true
+        let marked = bookmarks.isBookmarked(page: currentPage, for: bookmarkKey)
+        let items = ReaderToolbar.items(
+            .text,
+            engine: .text,
+            state: ReaderToolbarState(isBookmarked: marked, isHighlightActive: highlightMode)
+        )
+        return FRReaderToolbar(
+            items: items,
+            labelColor: palette.label,
+            surfaceColor: palette.surface
+        ) { kind in
+            switch kind {
+            case .textSettings: showSettings = true
+            case .outline: showOutline = true
+            case .search: showFind = true
+            case .highlight: toggleHighlightMode()
+            case .bookmarks: showBookmarks = true
+            case .annotations, .bookmarkToggle: break
             }
-
-            Spacer(minLength: 0)
-
+        } trailing: {
             pageIndicator
         }
-        .padding(.horizontal, Tokens.Spacing.s)
-        .frame(height: Tokens.toolbarHeight)
-        .frame(maxWidth: .infinity)
-        .foregroundStyle(palette.label)
-        .background(.regularMaterial)
-        .overlay(alignment: .top) { Divider() }
-        .transition(.move(edge: .bottom).combined(with: .opacity))
-    }
-
-    /// 「画线」：开着时正文上叠一层段落热区，点哪段画哪段（再点取消）。
-    ///
-    /// 不做「长按选中文字再拖」那套：TXT 是自绘正文，没有文本选择，
-    /// 按段落点是单手能完成的最小动作，也正好对上「一眼一段」的阅读习惯。
-    private var highlightButton: some View {
-        Button {
-            toggleHighlightMode()
-        } label: {
-            Image(systemName: "highlighter")
-                .font(Tokens.textStyle(.body))
-                .foregroundStyle(highlightMode ? palette.surface : palette.label)
-                .frame(width: Tokens.minHitTarget, height: Tokens.minHitTarget)
-                .background {
-                    if highlightMode {
-                        Capsule().fill(palette.label)
-                    }
-                }
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(highlightMode ? "画线（已开启，点段落画线）" : "画线")
     }
 
     /// 段落热区覆盖层：位置来自 `TextPaginator.paragraphBoxes`，与绘制同一套测量。
@@ -376,21 +354,6 @@ public struct TXTReaderView: View {
             .accessibilityLabel("第 \(currentPage + 1) 页，共 \(pageRanges.count) 页")
             .accessibilityHint("轻点输入页码跳转")
         }
-    }
-
-    private func toolbarButton(
-        _ label: String,
-        systemImage: String,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            Image(systemName: systemImage)
-                .font(Tokens.textStyle(.body))
-                .frame(width: Tokens.minHitTarget, height: Tokens.minHitTarget)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(label)
     }
 
     // MARK: - 交互
@@ -529,7 +492,8 @@ public struct TXTReaderView: View {
         }
 
         text = raw
-        // 续读：先把页码夹到合法范围，等分页出来再落到 `currentPage`
+        // 续读：先按字符偏移恢复（改过字号也能回到同一句话），没有锚点再退回页码
+        pendingOffset = store.anchor(for: fileURL, engine: .text)?.charOffset
         currentPage = max(store.progress(for: fileURL)?.pageIndex ?? 0, 0)
         repaginateNow()
     }
@@ -552,6 +516,10 @@ public struct TXTReaderView: View {
         guard let text, let settings else { return }
         guard pageSize.width > 1, pageSize.height > 1 else { return }
 
+        // 重排前先记住「当前页首字符」：改字号后页码会变，字符位置不变
+        let carriedOffset = pendingOffset
+            ?? (pageRanges.indices.contains(currentPage) ? pageRanges[currentPage].location : nil)
+
         // 每次重排都重新造富文本：字号/字体/主题都可能变，画线底色也在这里带上
         let attributed = TXTTextStyle.attributed(
             text: text,
@@ -560,14 +528,33 @@ public struct TXTReaderView: View {
             highlights: highlights.ranges(for: bookmarkKey),
             highlightColor: Self.highlightColor
         )
-        let ranges = TextPaginator.pageRanges(attributed: attributed, pageSize: pageSize)
+
+        // T3：同内容 + 同参数的分页结果直接读缓存，省掉整篇 CoreText 量页
+        let cacheKey = layoutKey(settings: settings, pageSize: pageSize)
+        let ranges: [NSRange]
+        if let cacheKey, let cached = layoutCache.pageLengths(for: cacheKey),
+           cached.reduce(0, +) == text.utf16.count {
+            ranges = TXTPageMath.ranges(pageLengths: cached)
+        } else {
+            ranges = TextPaginator.pageRanges(attributed: attributed, pageSize: pageSize)
+            if let cacheKey {
+                layoutCache.store(pageLengths: ranges.map(\.length), for: cacheKey)
+            }
+        }
+
         let paragraphRanges = TextParagraphs.ranges(in: text)
-        let clamped = PageNavigator.clamp(currentPage, pageCount: ranges.count)
+        let clamped: Int
+        if let carriedOffset {
+            clamped = TXTPageMath.pageIndex(forLocation: carriedOffset, in: ranges)
+        } else {
+            clamped = PageNavigator.clamp(currentPage, pageCount: ranges.count)
+        }
         let visiblePage = ranges.indices.contains(clamped) ? ranges[clamped] : NSRange(location: 0, length: 0)
 
         self.attributed = attributed
         self.pageRanges = ranges
         self.currentPage = clamped
+        self.pendingOffset = nil
         self.paragraphs = paragraphRanges
         // 分页变了，段落热区也必须重算：页边界一动，上一页的矩形就对不上了。
         // 这里直接用本次算出来的局部值，不回头读 @State（同一次调用里刚赋值就再读，
@@ -581,8 +568,34 @@ public struct TXTReaderView: View {
             )
             : []
 
+        // 锚点先写：改字号 / 换设备后都能回到这一句（T1）
+        let progression: Double? = ranges.count > 0
+            ? Double(clamped + 1) / Double(ranges.count)
+            : nil
+        if let anchor = ReadingAnchor.text(charOffset: visiblePage.location, progression: progression) {
+            session?.setAnchor(anchor, for: fileURL)
+        }
         // 真正渲染成功才记「最近阅读」（用户的要求：没渲染出来就不记）
-        session?.markOpened(fileURL: fileURL, pageIndex: currentPage, pageCount: ranges.count)
+        session?.markOpened(fileURL: fileURL, pageIndex: clamped, pageCount: ranges.count)
+    }
+
+    /// 分页缓存的 key：只有真能影响断行的输入才进 key，改主题不该让缓存失效。
+    private func layoutKey(settings: ReaderSettings, pageSize: CGSize) -> LayoutKey? {
+        guard let contentID = session?.bookID(for: fileURL) else { return nil }
+        return LayoutKey(
+            contentID: contentID,
+            fontSize: Double(settings.fontSize),
+            lineSpacing: settings.lineHeight,
+            paragraphSpacing: settings.paragraphSpacing,
+            fontFamily: settings.fontFamily.rawValue,
+            width: Double(pageSize.width),
+            height: Double(pageSize.height)
+        )
+    }
+
+    /// 分页缓存目录：`Documents/.reader/layout`，可丢的派生物，不进备份也不进回收站。
+    private var layoutCache: LayoutCache {
+        LayoutCache(directory: LayoutCache.defaultDirectory())
     }
 
     /// 画线底色：系统黄压到 38%。深浅两套主题共用——底色太深会盖住正文，
@@ -596,7 +609,8 @@ public struct TXTReaderView: View {
         session?.updateProgress(
             fileURL: fileURL,
             pageIndex: currentPage,
-            pageCount: pageRanges.count
+            pageCount: pageRanges.count,
+            charOffset: pageRanges.indices.contains(currentPage) ? pageRanges[currentPage].location : nil
         )
     }
 }
