@@ -211,6 +211,8 @@ final class FileReaderUITests: XCTestCase {
             "长按正文没有弹出选句动作（画线这一段 / 复制 / 在书内搜索）\n\(app.debugDescription)"
         )
         shot(app, "03l2-长按选句")
+        // T7 的默认关必须能从界面上验：没开过开关时，选句面板里不该有「问 AI」这一项
+        XCTAssertFalse(app.buttons["问 AI"].exists, "默认关闭时选中面板不该出现「问 AI」")
         app.buttons["取消"].firstMatch.tap()
         sleep(1)
 
@@ -337,6 +339,20 @@ final class FileReaderUITests: XCTestCase {
             XCTAssertTrue(darkTheme.waitForExistence(timeout: 5), "文本设置页没找到主题按钮")
         }
         // 回设置根页：导航返回按钮的文字是上一页标题
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+
+        // 5b. 问 AI（T7）：开关必须默认关，且页面里没有任何「已开启」的状态
+        let aiEntry = buttonBeginning(with: "问 AI", in: app)
+        XCTAssertTrue(scrollToHittable(aiEntry, in: app), "设置页没找到「问 AI」入口")
+        aiEntry.tap()
+        let aiToggle = app.switches["ai.enableToggle"].firstMatch
+        XCTAssertTrue(aiToggle.waitForExistence(timeout: 6), "问 AI 页没找到开关")
+        XCTAssertEqual(aiToggle.value as? String, "0", "问 AI 开关默认必须是关")
+        XCTAssertTrue(
+            app.staticTexts["「问 AI」已关闭"].firstMatch.exists,
+            "关闭状态下没显示「「问 AI」已关闭」\n\(app.debugDescription)"
+        )
+        shot(app, "05b-问AI默认关闭")
         app.navigationBars.buttons.element(boundBy: 0).tap()
 
         // 6. 回收站：批量选择 → 恢复（需求第 10 条：复选框 + 批量恢复/删除）

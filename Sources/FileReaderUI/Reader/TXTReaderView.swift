@@ -78,6 +78,9 @@ public struct TXTReaderView: View {
     /// 长按选中的那一句（U2）。有值时弹动作面板，取消后清空。
     @State private var selection: SelectedSentence?
     @State private var showSelectionActions = false
+    /// T7：选中的那句 + 面板开关。面板整页打开，关掉即清空选中
+    @State private var aiSelection: SelectedSentence?
+    @State private var showAIAsk = false
     /// 长按松手的那一下常被系统再当成一次点按（翻页 / 收工具条）：
     /// 用一个时间戳在 0.6s 内吞掉紧随其后的 tap，避免「刚选中就翻页」。
     @State private var selectionGuard = Date.distantPast
@@ -127,9 +130,26 @@ public struct TXTReaderView: View {
                 showFind = true
                 selection = nil
             }
+            // T7：默认关（`isReady` 为假）时这一项根本不存在——关闭状态下没有任何出网入口
+            if settingsStore.aiConfig.isReady {
+                Button("问 AI") {
+                    aiSelection = item
+                    showAIAsk = true
+                    selection = nil
+                }
+            }
             Button("取消", role: .cancel) { selection = nil }
         } message: { item in
             Text(item.text)
+        }
+        .fullScreenCover(isPresented: $showAIAsk, onDismiss: { aiSelection = nil }) {
+            if let aiSelection {
+                AIAskView(
+                    fileName: fileURL.lastPathComponent,
+                    selection: aiSelection.text,
+                    config: settingsStore.aiConfig
+                )
+            }
         }
         .task { load() }
         .onDisappear {
