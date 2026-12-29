@@ -59,9 +59,10 @@ public enum ReaderMargin: String, CaseIterable, Codable, Sendable {
 }
 
 public struct ReaderSettings: Codable, Equatable, Sendable {
-
     public static let fontSizeRange = 12...32
     public static let brightnessRange = 0.6...1.0
+    public static let lineHeightRange = 1.0...3.0
+    public static let paragraphSpacingRange = 0.0...2.0
 
     public var fontSize: Int
     public var fontFamily: ReaderFontFamily
@@ -89,14 +90,16 @@ public struct ReaderSettings: Codable, Equatable, Sendable {
         self.margin = margin
         self.pageTurnMode = pageTurnMode
         self.brightness = Self.brightnessRange.clamped(brightness)
-        self.lineHeight = lineHeight
-        self.paragraphSpacing = paragraphSpacing
+        self.lineHeight = Self.lineHeightRange.clamped(lineHeight)
+        self.paragraphSpacing = Self.paragraphSpacingRange.clamped(paragraphSpacing)
     }
 }
 
 public extension ReaderSettings {
 
     /// 文件级设置：未设置的项跟随全局默认。
+    /// 行距 / 段距也要能被文件覆盖：版式预设（U3）会一起改行距，
+    /// 只存字号的话重开文件会退回全局行距，版式跟当时看到的不一样。
     struct Override: Codable, Equatable, Sendable {
         public var fontSize: Int?
         public var fontFamily: ReaderFontFamily?
@@ -104,6 +107,8 @@ public extension ReaderSettings {
         public var margin: ReaderMargin?
         public var pageTurnMode: PageTurnMode?
         public var brightness: Double?
+        public var lineHeight: Double?
+        public var paragraphSpacing: Double?
 
         public init(
             fontSize: Int? = nil,
@@ -111,7 +116,9 @@ public extension ReaderSettings {
             theme: ReaderTheme? = nil,
             margin: ReaderMargin? = nil,
             pageTurnMode: PageTurnMode? = nil,
-            brightness: Double? = nil
+            brightness: Double? = nil,
+            lineHeight: Double? = nil,
+            paragraphSpacing: Double? = nil
         ) {
             self.fontSize = fontSize
             self.fontFamily = fontFamily
@@ -119,11 +126,14 @@ public extension ReaderSettings {
             self.margin = margin
             self.pageTurnMode = pageTurnMode
             self.brightness = brightness
+            self.lineHeight = lineHeight
+            self.paragraphSpacing = paragraphSpacing
         }
 
         public var isEmpty: Bool {
             fontSize == nil && fontFamily == nil && theme == nil
                 && margin == nil && pageTurnMode == nil && brightness == nil
+                && lineHeight == nil && paragraphSpacing == nil
         }
     }
 
@@ -137,8 +147,8 @@ public extension ReaderSettings {
             margin: override.margin ?? margin,
             pageTurnMode: override.pageTurnMode ?? pageTurnMode,
             brightness: override.brightness.map { Self.brightnessRange.clamped($0) } ?? brightness,
-            lineHeight: lineHeight,
-            paragraphSpacing: paragraphSpacing
+            lineHeight: override.lineHeight.map { Self.lineHeightRange.clamped($0) } ?? lineHeight,
+            paragraphSpacing: override.paragraphSpacing.map { Self.paragraphSpacingRange.clamped($0) } ?? paragraphSpacing
         )
     }
 
@@ -150,7 +160,9 @@ public extension ReaderSettings {
             theme: theme == global.theme ? nil : theme,
             margin: margin == global.margin ? nil : margin,
             pageTurnMode: pageTurnMode == global.pageTurnMode ? nil : pageTurnMode,
-            brightness: brightness == global.brightness ? nil : brightness
+            brightness: brightness == global.brightness ? nil : brightness,
+            lineHeight: abs(lineHeight - global.lineHeight) < 0.0001 ? nil : lineHeight,
+            paragraphSpacing: abs(paragraphSpacing - global.paragraphSpacing) < 0.0001 ? nil : paragraphSpacing
         )
     }
 
@@ -199,4 +211,88 @@ extension ClosedRange where Bound == Int {
 
 extension ClosedRange where Bound == Double {
     func clamped(_ value: Double) -> Double { Swift.min(Swift.max(value, lowerBound), upperBound) }
+}
+
+// MARK: - 版式预设（U3）
+
+/// 一键版式（`docs/技术选型与竞品对照.md` U3，参考 Kindle 的 Compact / Standard / Large / Low Vision）。
+///
+/// 预设只动「字号 + 行距 + 页边距」这一组互相影响的参数；主题、亮度、翻页方式不碰——
+/// 那几项和光线、设备、习惯有关，不该被「换个版式」顺手改掉。
+/// 用户逐项微调后就不再等于任何预设（`layoutPreset` 返回 nil），界面据此不硬套选中态。
+public enum ReaderLayoutPreset: String, CaseIterable, Codable, Sendable {
+    /// 紧凑：一屏塞更多字，适合熟悉内容后快速重读。
+    case compact
+    /// 标准：默认值。
+    case standard
+    /// 大字：弱视 / 远距离。
+    case large
+    /// 大字高对比：字更大、行距更松、留白更宽。
+    case largeContrast
+
+    public var title: String {
+        switch self {
+        case .compact: return "紧凑"
+        case .standard: return "标准"
+        case .large: return "大字"
+        case .largeContrast: return "特大字"
+        }
+    }
+
+    public var fontSize: Int {
+        switch self {
+        case .compact: return 15
+        case .standard: return 17
+        case .large: return 21
+        case .largeContrast: return 25
+        }
+    }
+
+    public var lineHeight: Double {
+        switch self {
+        case .compact: return 1.45
+        case .standard: return 1.6
+        case .large: return 1.7
+        case .largeContrast: return 1.8
+        }
+    }
+
+    public var margin: ReaderMargin {
+        switch self {
+        case .compact: return .narrow
+        case .standard: return .standard
+        case .large: return .standard
+        case .largeContrast: return .wide
+        }
+    }
+
+    /// 逐项对应的说明，面板上做辅助文案。
+    public var detail: String {
+        "\(fontSize) 磅 · 行距 \(String(format: "%.2g", lineHeight)) · \(margin.title)边距"
+    }
+}
+
+public extension ReaderSettings {
+
+    func applying(_ preset: ReaderLayoutPreset) -> ReaderSettings {
+        ReaderSettings(
+            fontSize: preset.fontSize,
+            fontFamily: fontFamily,
+            theme: theme,
+            margin: preset.margin,
+            pageTurnMode: pageTurnMode,
+            brightness: brightness,
+            lineHeight: preset.lineHeight,
+            paragraphSpacing: paragraphSpacing
+        )
+    }
+
+    /// 当前参数恰好等于哪个预设；逐项改过就不属于任何预设。
+    var layoutPreset: ReaderLayoutPreset? {
+        ReaderLayoutPreset.allCases.first { preset in
+            fontSize == preset.fontSize
+                && abs(lineHeight - preset.lineHeight) < 0.0001
+                && margin == preset.margin
+        }
+    }
 }

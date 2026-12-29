@@ -156,6 +156,9 @@ public struct TXTReaderView: View {
             .onChange(of: settings?.fontSize) { _, _ in repaginateNow() }
             .onChange(of: settings?.fontFamily) { _, _ in repaginateNow() }
             .onChange(of: settings?.margin) { _, _ in repaginateNow() }
+            // 版式预设（U3）会连带改行距 / 段距，不重排的话页码与缓存都对不上
+            .onChange(of: settings?.lineHeight) { _, _ in repaginateNow() }
+            .onChange(of: settings?.paragraphSpacing) { _, _ in repaginateNow() }
             .overlay(alignment: .top) {
                 if showToolbar {
                     topChrome
@@ -167,7 +170,12 @@ public struct TXTReaderView: View {
         .fullScreenCover(isPresented: $showSettings) {
             NavigationStack {
                 ScrollView {
-                    ReaderSettingsPanel(settings: settingsBinding)
+                    ReaderSettingsPanel(
+                        settings: settingsBinding,
+                        showsFontFamily: true,
+                        formatNote: "字号 / 字体 / 页边距只影响当前这份文件，其余跟随全局默认。",
+                        sampleText: sampleParagraph
+                    )
                         .padding(Tokens.Spacing.l)
                 }
                 .navigationTitle("字号与版式")
@@ -457,6 +465,18 @@ public struct TXTReaderView: View {
     private var bookmarkKey: String {
         let relative = settingsStore.relativePath(of: fileURL)
         return relative.isEmpty ? fileURL.lastPathComponent : relative
+    }
+
+    /// 设置面板顶部的样张：取当前书的第一段，改字号 / 字体 / 页边距时它立刻重排（U5）。
+    private var sampleParagraph: String? {
+        guard let text else { return nil }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let firstLine = trimmed
+            .split(whereSeparator: { $0 == "\n" || $0 == "\r" })
+            .first
+            .map(String.init) ?? trimmed
+        return String(firstLine.prefix(140))
     }
 
     private var settingsBinding: Binding<ReaderSettings> {

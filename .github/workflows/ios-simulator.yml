@@ -329,6 +329,17 @@ jobs:
           PY
           ls -l shots/ | tail -20
 
+      # T4：排版类改动（行距 / 页边距 / 笔迹偏移 / 工具条项数）不靠人眼翻截图，
+      # 与 ci/golden/ 的基准图做灰度比对，超阈值直接失败并留下差异图。
+      # 基准目录为空时脚本自行跳过（退出 0），所以首次接入不会把 CI 打红。
+      - name: 排版像素级回归（T4）
+        if: always()
+        run: |
+          set -uo pipefail
+          python3 -m pip install --quiet pillow
+          mkdir -p shots/diff
+          python3 ci/compare_shots.py --current shots --golden ci/golden --report shots/diff
+
       # 取证：截屏看不出「第二下点击有没有进到手势里」。DEBUG 包会把点按轨迹写到
       # Documents/tap.log，这里直接打印，顺便留进 artifact。
       - name: 导出点按轨迹（DEBUG 埋点）
@@ -389,6 +400,8 @@ jobs:
           path: |
             shots/*.png
             shots/*.mp4
+            shots/diff/*.png
+            shots/diff/report.json
             build.log
             build-device.log
             ui-test.log

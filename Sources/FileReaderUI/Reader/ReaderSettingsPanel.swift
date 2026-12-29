@@ -15,19 +15,74 @@ public struct ReaderSettingsPanel: View {
     private let formatNote: String
     /// 字体族只对流式排版有意义，PDF 不显示这一行。
     private let showsFontFamily: Bool
+    /// 样张文字（U5）：传当前书的一段正文，改字号 / 字体 / 页边距时样张立刻重排。
+    /// PDF 是固定版式、EPUB 正文在 Readium 里拿不到，两者传 nil 即不显示样张。
+    private let sampleText: String?
 
     public init(
         settings: Binding<ReaderSettings>,
         showsFontFamily: Bool = false,
-        formatNote: String = "PDF 为固定版式：主题与翻页即时生效，字号与页边距只影响文本类格式。"
+        formatNote: String = "PDF 为固定版式：主题与翻页即时生效，字号与页边距只影响文本类格式。",
+        sampleText: String? = nil
     ) {
         self._settings = settings
         self.showsFontFamily = showsFontFamily
         self.formatNote = formatNote
+        self.sampleText = sampleText
     }
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 24) {
+            if let sampleText, showsFontFamily, !sampleText.isEmpty {
+                samplePreview(sampleText)
+            }
+
+            if showsFontFamily {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("版式")
+                        .font(Tokens.textStyle(.subheadline))
+                        .foregroundStyle(.secondary)
+                    HStack(spacing: Tokens.Spacing.xs) {
+                        ForEach(ReaderLayoutPreset.allCases, id: \.self) { preset in
+                            let selected = settings.layoutPreset == preset
+                            Button {
+                                settings = settings.applying(preset)
+                            } label: {
+                                VStack(spacing: 2) {
+                                    Text(preset.title)
+                                        .font(Tokens.textStyle(.footnote, weight: selected ? .semibold : .regular))
+                                    Text("\(preset.fontSize) 磅")
+                                        .font(Tokens.textStyle(.caption2))
+                                        .foregroundStyle(.secondary)
+                                }
+                                .frame(maxWidth: .infinity, minHeight: Tokens.minHitTarget)
+                                .padding(.vertical, 4)
+                                .background(
+                                    selected ? Color.accentColor.opacity(0.12) : Color(.secondarySystemBackground),
+                                    in: Capsule()
+                                )
+                                .overlay(
+                                    Capsule().strokeBorder(
+                                        selected ? Color.accentColor : Color(.separator),
+                                        lineWidth: selected ? 1.5 : 0.5
+                                    )
+                                )
+                                .contentShape(Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("\(preset.title)版式")
+                            .accessibilityValue(preset.detail)
+                            .accessibilityAddTraits(selected ? [.isSelected] : [])
+                        }
+                    }
+                    if settings.layoutPreset == nil {
+                        Text("当前是逐项微调的自定义版式")
+                            .font(Tokens.textStyle(.footnote))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+
             row("字号") {
                 Slider(
                     value: Binding(
@@ -143,6 +198,37 @@ public struct ReaderSettingsPanel: View {
         .font(Tokens.textStyle(.body))
         .padding(.horizontal, 20)
         .padding(.top, 8)
+    }
+
+    /// 样张预览（U5）：Kindle 的 Aa 面板改一项就能在背后正文看到效果，
+    /// 我们面板是整页打开的，所以把「背后正文」缩成一块样张放在面板顶部。
+    private func samplePreview(_ text: String) -> some View {
+        let palette = Tokens.palette(for: settings.theme)
+        let attributed = TXTTextStyle.attributed(
+            text: text,
+            settings: settings,
+            color: UIColor(palette.ink)
+        )
+        return VStack(alignment: .leading, spacing: 6) {
+            Text("样张（改动立刻生效）")
+                .font(Tokens.textStyle(.footnote))
+                .foregroundStyle(.secondary)
+            TXTPageView(
+                attributed: attributed,
+                pageRange: NSRange(location: 0, length: attributed.length)
+            )
+            .frame(height: 132)
+            .padding(.horizontal, CGFloat(settings.margin.horizontalInset))
+            .padding(.vertical, 8)
+            .background(palette.background)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(Color(.separator), lineWidth: 0.5)
+            )
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("版式样张：字号 \(settings.fontSize) 磅")
     }
 
     /// 左标签 + 右控件，标签宽度固定，避免滑杆与数值来回跳。
