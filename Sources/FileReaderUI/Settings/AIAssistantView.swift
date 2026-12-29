@@ -56,7 +56,7 @@ struct AIAssistantView: View {
                     .foregroundStyle(.secondary)
             }
 
-            Section("服务") {
+            Section {
                 TextField("https://api.openai.com/v1", text: Binding(
                     get: { config.endpoint },
                     set: { value in
@@ -98,6 +98,8 @@ struct AIAssistantView: View {
                     notice = "已清除密钥"
                 }
                 .disabled(!keySaved)
+            } header: {
+                Text("服务")
             } footer: {
                 Text("地址只接受 https。密钥存系统钥匙串，不写进设置文件、不进日志。")
             }
