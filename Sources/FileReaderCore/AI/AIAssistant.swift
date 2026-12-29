@@ -90,7 +90,10 @@ public enum AIKeychain {
 /// - 只有 `AIAssistantConfig.isReady` 为真才会发；
 /// - 只发 `AIAskPrompt.prompt(...)` 拼出来的那一段（调用方负责拼）；
 /// - 不重试、不缓存、不落盘正文。
-public final class AIAssistant {
+///
+/// 用 `struct` 而不是 `class`：视图里从 MainActor 调 `await ask(...)` 时，
+/// 无可变状态的 Sendable 值类型不会触发「把 main actor 隔离的引用送出去」的并发报错（Swift 6）。
+public struct AIAssistant: Sendable {
 
     private let session: URLSession
 
