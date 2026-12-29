@@ -72,7 +72,8 @@ public struct PDFReaderView: View {
     @State private var clearSelectionToken = 0
 
     /// 朗读（T8）：PDF 是固定版式，按页取字读，不做逐句高亮（无行级坐标映射）。
-    @State private var speech = SpeechController()
+    /// `@StateObject`：`@Published` 要靠 `objectWillChange` 才能把「正在播」推到工具条。
+    @StateObject private var speech = SpeechController()
 
     // 批注列表跳转、评论输入
     @State private var jump: PDFJump?

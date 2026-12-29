@@ -60,7 +60,9 @@ public struct TXTReaderView: View {
     @State private var highlights = HighlightStore(indexURL: HighlightStore.defaultIndexURL())
 
     /// 朗读（T8）：控制器在 Core 层，这里只管「按哪句高亮、读完翻页」。
-    @State private var speech = SpeechController()
+    /// 用 `@StateObject` 而不是 `@State`：`@Published` 的变化要靠 `objectWillChange` 推给视图，
+    /// `@State` 只持有对象、不订阅——实测后果是点了朗读按钮，工具条那格一直停在「朗读本页」。
+    @StateObject private var speech = SpeechController()
     /// 正在读的那一句在本页的矩形（整句跨行 = 行并集）
     @State private var speechBox: CGRect?
     /// 读完这一页自动翻页接着读（用户手动点「朗读本页」时打开，停止后不再翻）
