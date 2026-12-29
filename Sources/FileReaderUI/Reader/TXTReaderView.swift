@@ -4,6 +4,12 @@ import SwiftData
 import UIKit
 import FileReaderCore
 
+/// 长按选中结果（U2）：范围用于画线 / 搜索，原文用于弹层说明与复制。
+struct SelectedSentence: Equatable {
+    let range: NSRange
+    let text: String
+}
+
 /// 纯文本阅读器（文档 §9、§10）：原生分页 + 字号/字体/主题/页边距/亮度 + 续读 + 搜索 + 书签。
 ///
 /// 与 PDF 阅读器共用同一套口径：
@@ -43,6 +49,7 @@ public struct TXTReaderView: View {
     @State private var showToolbar = true
     @State private var showSettings = false
     @State private var showFind = false
+    @State private var findSeed = ""
     @State private var showBookmarks = false
     @State private var showOutline = false
     @State private var showJumpPrompt = false
@@ -58,6 +65,13 @@ public struct TXTReaderView: View {
     @State private var paragraphBoxes: [ParagraphBox] = []
     /// 画线模式：开着时正文上叠透明按钮，点哪段画哪段
     @State private var highlightMode = false
+
+    /// 长按选中的那一句（U2）。有值时弹动作面板，取消后清空。
+    @State private var selection: SelectedSentence?
+    @State private var showSelectionActions = false
+    /// 长按松手的那一下常被系统再当成一次点按（翻页 / 收工具条）：
+    /// 用一个时间戳在 0.6s 内吞掉紧随其后的 tap，避免「刚选中就翻页」。
+    @State private var selectionGuard = Date.distantPast
 
     public init(fileURL: URL) {
         self.fileURL = fileURL
@@ -86,6 +100,28 @@ public struct TXTReaderView: View {
         }
         .background(palette.surface.ignoresSafeArea())
         .statusBarHidden(true)
+        // U2：先选内容 → 再选动作。这句原文放在弹层说明里，用户一眼能确认选中的是不是想要的。
+        .confirmationDialog(
+            "已选中一句",
+            isPresented: $showSelectionActions,
+            titleVisibility: .visible,
+            presenting: selection
+        ) { item in
+            Button("画线这一段") { highlightSelection(item) }
+            Button("复制") {
+                UIPasteboard.general.string = item.text
+                notice = "已复制这一句"
+                selection = nil
+            }
+            Button("在书内搜索") {
+                findSeed = item.text
+                showFind = true
+                selection = nil
+            }
+            Button("取消", role: .cancel) { selection = nil }
+        } message: { item in
+            Text(item.text)
+        }
         .task { load() }
         .onDisappear { brightness.restore() }
         .onChange(of: settings?.brightness) { _, value in
@@ -130,6 +166,17 @@ public struct TXTReaderView: View {
                                 .onEnded { value in
                                     guard abs(value.translation.width) > abs(value.translation.height) else { return }
                                     if value.translation.width < 0 { turnPage(by: 1) } else { turnPage(by: -1) }
+                                }
+                        )
+                        // 长按取句（U2）：微信读书 / Kindle 都是「先选内容 → 浮层选动作」。
+                        // 先长按 0.45s，再等一个零距离拖动拿坐标——SwiftUI 的
+                        // `LongPressGesture` 自己不带位置，sequenced 之后的位置才可读。
+                        .simultaneousGesture(
+                            LongPressGesture(minimumDuration: 0.45)
+                                .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .local))
+                                .onEnded { value in
+                                    guard case .second(true, let drag?) = value else { return }
+                                    selectSentence(at: drag.location, pageSize: pageSize)
                                 }
                         )
                 }
@@ -188,7 +235,7 @@ public struct TXTReaderView: View {
             }
         }
         .fullScreenCover(isPresented: $showFind) {
-            TXTFindPanel(text: text ?? "", pageRanges: pageRanges) { page in
+            TXTFindPanel(text: text ?? "", pageRanges: pageRanges, seed: findSeed) { page in
                 goTo(page: page)
             }
         }
@@ -278,7 +325,10 @@ public struct TXTReaderView: View {
             switch kind {
             case .textSettings: showSettings = true
             case .outline: showOutline = true
-            case .search: showFind = true
+            case .search:
+                // 从工具条进来是空搜索；从长按选句进来走弹层里的那个按钮，自带关键词
+                findSeed = ""
+                showFind = true
             case .highlight: toggleHighlightMode()
             case .bookmarks: showBookmarks = true
             case .annotations, .bookmarkToggle: break
@@ -368,6 +418,8 @@ public struct TXTReaderView: View {
 
     private func handleTap(x: CGFloat, width: CGFloat) {
         guard width > 0 else { return }
+        // 长按松手后的那一下不算点按（否则刚选中就翻页 / 收工具条）
+        guard Date().timeIntervalSince(selectionGuard) > 0.6 else { return }
         if x < width / 3 {
             turnPage(by: -1)
         } else if x > width * 2 / 3 {
@@ -375,6 +427,48 @@ public struct TXTReaderView: View {
         } else {
             withAnimation(.easeInOut(duration: 0.18)) { showToolbar.toggle() }
         }
+    }
+
+    /// 长按取句：坐标 → 字符位置 → 句子范围。位置换算交给 `TextHitTester`（与绘制同一套 frame），
+    /// 句子边界交给 `SentenceRange`（纯逻辑，能单测）。
+    private func selectSentence(at point: CGPoint, pageSize: CGSize) {
+        guard let text, let attributed else { return }
+        guard pageSize.width > 1, pageSize.height > 1 else { return }
+        guard pageRanges.indices.contains(currentPage) else { return }
+
+        let pageStart = pageRanges[currentPage].location
+        guard let index = TextHitTester.charIndex(
+            at: point,
+            in: attributed,
+            pageStart: pageStart,
+            pageSize: pageSize
+        ) else {
+            notice = "这里没有可选的正文"
+            return
+        }
+
+        let range = SentenceRange.expand(in: text, around: index)
+        let source = text as NSString
+        guard range.length > 0, range.location + range.length <= source.length else {
+            notice = "这里没有可选的正文"
+            return
+        }
+
+        // 长按松手常被系统再算一次点按：记时间戳，紧随其后的 tap 直接吞掉
+        selectionGuard = Date()
+        selection = SelectedSentence(range: range, text: source.substring(with: range))
+        showSelectionActions = true
+    }
+
+    /// 选句后画线：仍按「段」写（与既有画线粒度、书签键一致），不是按句子碎片。
+    private func highlightSelection(_ item: SelectedSentence) {
+        guard let text else { return }
+        let paragraph = ParagraphRange.expand(in: text, around: item.range.location)
+        let target = paragraph.length > 0 ? paragraph : item.range
+        let active = highlights.toggle(target, for: bookmarkKey)
+        notice = active ? "已画线：这一句所在的段落" : "已取消这一段画线"
+        selection = nil
+        repaginate(pageSize: lastPageSize)
     }
 
     private func turnPage(by delta: Int) {

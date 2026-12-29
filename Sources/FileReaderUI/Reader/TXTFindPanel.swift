@@ -11,6 +11,21 @@ struct TXTFindPanel: View {
     let text: String
     let pageRanges: [NSRange]
     let onJump: (Int) -> Void
+    /// 打开时预填的关键词（U2 长按选句 →「在书内搜索」直接查这句）
+    let seed: String
+
+    init(
+        text: String,
+        pageRanges: [NSRange],
+        seed: String = "",
+        onJump: @escaping (Int) -> Void
+    ) {
+        self.text = text
+        self.pageRanges = pageRanges
+        self.seed = seed
+        self.onJump = onJump
+        _query = State(initialValue: seed)
+    }
 
     /// 一条命中。不能写成 `private`：`scan` 是 `nonisolated static`、要在后台任务里被调，
     /// 返回类型若是私有类型，Swift 会要求把 `scan` 也降成私有（Xcode 直接编译失败）。

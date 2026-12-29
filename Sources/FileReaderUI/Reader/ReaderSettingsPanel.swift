@@ -1,5 +1,6 @@
 #if !os(macOS)
 import SwiftUI
+import Foundation
 import FileReaderCore
 
 /// 阅读器内的文件级显示设置（文档 §10）。
