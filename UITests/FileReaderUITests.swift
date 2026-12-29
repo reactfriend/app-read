@@ -159,6 +159,43 @@ final class FileReaderUITests: XCTestCase {
         )
         shot(app, "03j-文本阅读器跳页回第1页")
 
+        // 2c-2. 长按选句（U2）：先选内容 → 浮层选动作，不必先切画线模式
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.42))
+            .press(forDuration: 0.8)
+        let sentenceAction = app.buttons["画线这一段"].firstMatch
+        XCTAssertTrue(
+            sentenceAction.waitForExistence(timeout: 5),
+            "长按正文没有弹出选句动作（画线这一段 / 复制 / 在书内搜索）\n\(app.debugDescription)"
+        )
+        shot(app, "03l2-长按选句")
+        app.buttons["取消"].firstMatch.tap()
+        sleep(1)
+
+        // 2c-3. 字号与版式面板（U5 样张实时重排 + U3 一键版式）
+        let sizeButton = app.buttons["字号大小"].firstMatch
+        XCTAssertTrue(waitHittable(sizeButton), "TXT 工具条没有「字号大小」入口\n\(app.debugDescription)")
+        sizeButton.tap()
+        XCTAssertTrue(
+            app.staticTexts["样张（改动立刻生效）"].firstMatch.waitForExistence(timeout: 8),
+            "字号面板顶部没有样张预览\n\(app.debugDescription)"
+        )
+        shot(app, "03l3-字号面板样张")
+
+        let largePreset = app.buttons["特大字版式"].firstMatch
+        XCTAssertTrue(waitHittable(largePreset), "字号面板没有版式预设")
+        largePreset.tap()
+        sleep(1)
+        XCTAssertTrue(largePreset.isSelected, "点「特大字」后预设没有进入选中态")
+        shot(app, "03l4-特大字版式")
+        // 走查后半段仍按标准字号断言页码，这里恢复标准版式再退出
+        let standardPreset = app.buttons["标准版式"].firstMatch
+        XCTAssertTrue(waitHittable(standardPreset), "字号面板没有「标准」版式")
+        standardPreset.tap()
+        sleep(1)
+        XCTAssertTrue(standardPreset.isSelected, "恢复「标准」版式失败")
+        app.buttons["完成"].firstMatch.tap()
+        sleep(1)
+
         // 2d. 目录（需求：工具条含「目录」）：整页列表，点一行跳过去
         let outlineButton = app.buttons["目录"].firstMatch
         XCTAssertTrue(waitHittable(outlineButton), "TXT 工具条没有「目录」\n\(app.debugDescription)")

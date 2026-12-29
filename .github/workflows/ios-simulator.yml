@@ -336,9 +336,13 @@ jobs:
         if: always()
         run: |
           set -uo pipefail
-          python3 -m pip install --quiet pillow
+          # runner 的 Homebrew Python 是 externally-managed（PEP 668），
+          # 直接 `pip install pillow` 会以 error: externally-managed-environment 退出 1
+          # （2026-12-29 的 16 号步骤就是这么挂的）。用临时 venv，不动系统 Python。
+          python3 -m venv .venv-shots
+          .venv-shots/bin/python -m pip install --quiet --disable-pip-version-check pillow
           mkdir -p shots/diff
-          python3 ci/compare_shots.py --current shots --golden ci/golden --report shots/diff
+          .venv-shots/bin/python ci/compare_shots.py --current shots --golden ci/golden --report shots/diff
 
       # 取证：截屏看不出「第二下点击有没有进到手势里」。DEBUG 包会把点按轨迹写到
       # Documents/tap.log，这里直接打印，顺便留进 artifact。
