@@ -104,6 +104,9 @@ public struct RootTabView: View {
         // 2. 文档 §4.4：确保「收件箱」存在。建不出来只记错误，不阻断启动
         inbox.prepareOnLaunch()
 
+        // T2：外部改名要先落到磁盘，再走进对账——顺序反了就测不到「指纹把记录搬过去」
+        ScreenshotLaunch.applyExternalRenameIfNeeded(in: documents)
+
         // 3. 文档 §4.4：文件系统是真相。仍在回收站里的文件不算「消失」，
         //    记录要留着，否则恢复回来就丢了读到第几页（BUG清单 B04）
         let restorable = trash.load().map {

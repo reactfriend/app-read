@@ -67,6 +67,11 @@ final class EpubReaderModel: ObservableObject {
                 await Task.yield()
             }
 
+            // CI 走查用：把「打开慢」这档做得可控，才拍得到目录先出那一屏（DEBUG 专用，Release 无此路径）
+            if let delay = ScreenshotLaunch.openDelayMilliseconds {
+                try? await Task.sleep(for: .milliseconds(delay))
+            }
+
             // 续读：精确位置优先，坏了退回比例，两边都没有就从头开始
             let saved = session.epubLocation(for: fileURL)
             var initialLocator: Locator?

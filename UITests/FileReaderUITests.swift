@@ -228,10 +228,18 @@ final class FileReaderUITests: XCTestCase {
 
         let largePreset = app.buttons["特大字版式"].firstMatch
         XCTAssertTrue(waitHittable(largePreset), "字号面板没有版式预设")
-        largePreset.tap()
-        sleep(1)
-        XCTAssertTrue(largePreset.isSelected, "点「特大字」后预设没有进入选中态")
-        shot(app, "03l4-特大字版式")
+
+        // U3：四档版式逐档截图，观感差异要能从证据里看出来，不靠猜
+        let presets = ["紧凑版式", "标准版式", "大字版式", "特大字版式"]
+        for (index, title) in presets.enumerated() {
+            let preset = app.buttons[title].firstMatch
+            XCTAssertTrue(waitHittable(preset), "字号面板没有「\(title)」")
+            preset.tap()
+            sleep(1)
+            XCTAssertTrue(preset.isSelected, "点「\(title)」后预设没有进入选中态")
+            shot(app, "03l4-\(index + 1)\(title)")
+        }
+
         // 走查后半段仍按标准字号断言页码，这里恢复标准版式再退出
         let standardPreset = app.buttons["标准版式"].firstMatch
         XCTAssertTrue(waitHittable(standardPreset), "字号面板没有「标准」版式")
@@ -270,16 +278,19 @@ final class FileReaderUITests: XCTestCase {
             .firstMatch
         XCTAssertTrue(waitHittable(paragraph), "画线模式没有出现段落热区\n\(app.debugDescription)")
         shot(app, "03l-画线模式")
+        // U2 落点精度：点第 N 段，提示里必须也是第 N 段（不是「附近某段」）
+        let tappedNumber = paragraph.label.filter(\.isNumber)
+        XCTAssertFalse(tappedNumber.isEmpty, "段落热区的无障碍标签里没有段号：\(paragraph.label)")
         paragraph.tap()
         XCTAssertTrue(
-            elementBeginning(with: "已画线：第 ", in: app).waitForExistence(timeout: 5),
-            "点段落没有画上线\n\(app.debugDescription)"
+            elementBeginning(with: "已画线：第 \(tappedNumber) 段", in: app).waitForExistence(timeout: 5),
+            "点第 \(tappedNumber) 段后提示不是同一段（落点偏了）\n\(app.debugDescription)"
         )
         shot(app, "03m-画线已画")
         paragraph.tap()
         XCTAssertTrue(
-            elementBeginning(with: "已取消画线：第 ", in: app).waitForExistence(timeout: 5),
-            "再点同一段没有取消画线\n\(app.debugDescription)"
+            elementBeginning(with: "已取消画线：第 \(tappedNumber) 段", in: app).waitForExistence(timeout: 5),
+            "再点第 \(tappedNumber) 段没有取消画线\n\(app.debugDescription)"
         )
         // 关掉画线模式，后面的走查回到普通翻页
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "画线（已开启")).firstMatch.tap()
@@ -389,6 +400,223 @@ final class FileReaderUITests: XCTestCase {
         app.tabBars.buttons["文件库"].tap()
         sleep(1)
         shot(app, "08-恢复后的文件列表")
+    }
+
+    // MARK: - T1：杀掉进程再启动，进度要跟得上
+
+    /// 文档「T1 统一锚点」的验收点：改名 / 重启 / 换目录后进度仍指向同一句话。
+    /// 这里验最直接的一条：读到第 2 页 → 杀进程 → 重启 → 再打开，仍停在第 2 页。
+    @MainActor
+    func testResumeAfterRelaunch() throws {
+        let app = XCUIApplication()
+        app.launch()
+        XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 30), "启动 30 秒内没出现标签栏")
+
+        let txt = app.staticTexts["示例笔记.txt"].firstMatch
+        guard txt.waitForExistence(timeout: 15) else {
+            return XCTFail("列表里没有 示例笔记.txt，CI 塞种子文件那一步没生效")
+        }
+        txt.tap()
+        XCTAssertTrue(
+            waitHittable(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "第 1 页，共")).firstMatch, timeout: 12),
+            "TXT 阅读器没起来\n\(app.debugDescription)"
+        )
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+        XCTAssertTrue(
+            app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "第 2 页，共")).firstMatch.waitForExistence(timeout: 6),
+            "点右侧没翻到第 2 页\n\(app.debugDescription)"
+        )
+        shot(app, "09-重启前第2页")
+
+        app.buttons["返回"].firstMatch.tap()
+        sleep(2)
+        app.terminate()
+
+        app.launch()
+        XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 30), "重启后没出现标签栏")
+        let txtAgain = app.staticTexts["示例笔记.txt"].firstMatch
+        guard txtAgain.waitForExistence(timeout: 15) else {
+            return XCTFail("重启后列表里没有 示例笔记.txt")
+        }
+        txtAgain.tap()
+        XCTAssertTrue(
+            waitHittable(
+                app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "第 2 页，共")).firstMatch,
+                timeout: 12
+            ),
+            "重启后再打开没回到第 2 页（续读没落盘或没读回）\n\(app.debugDescription)"
+        )
+        shot(app, "09b-重启后回到第2页")
+    }
+
+    // MARK: - T2：App 没运行时文件被改名，记录要跟着走
+
+    /// 改名发生在 `-frRename` 指定的启动时序里（早于对账），等价于用户离开 App
+    /// 后在系统「文件」里改名：内容指纹应当把记录、进度重指到新路径。
+    @MainActor
+    func testExternalRenameKeepsProgress() throws {
+        let app = XCUIApplication()
+        app.launch()
+        XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 30), "启动 30 秒内没出现标签栏")
+
+        let txt = app.staticTexts["示例笔记.txt"].firstMatch
+        guard txt.waitForExistence(timeout: 15) else {
+            return XCTFail("列表里没有 示例笔记.txt，CI 塞种子文件那一步没生效")
+        }
+        txt.tap()
+        XCTAssertTrue(
+            waitHittable(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "第 1 页，共")).firstMatch, timeout: 12),
+            "TXT 阅读器没起来\n\(app.debugDescription)"
+        )
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+        XCTAssertTrue(
+            app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "第 2 页，共")).firstMatch.waitForExistence(timeout: 6),
+            "点右侧没翻到第 2 页\n\(app.debugDescription)"
+        )
+        app.buttons["返回"].firstMatch.tap()
+        sleep(2)
+        app.terminate()
+
+        app.launchArguments = ["-frRename", "示例笔记.txt:改名笔记.txt"]
+        app.launch()
+        XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 30), "改名后重启没出现标签栏")
+
+        app.tabBars.buttons["最近阅读"].tap()
+        let renamed = app.staticTexts["改名笔记.txt"].firstMatch
+        XCTAssertTrue(
+            renamed.waitForExistence(timeout: 10),
+            "改名后「最近阅读」没有跟到新路径\n\(app.debugDescription)"
+        )
+        XCTAssertFalse(
+            app.staticTexts["示例笔记.txt"].firstMatch.exists,
+            "改名后「最近阅读」里还留着旧路径（记录没重指）"
+        )
+        shot(app, "10-改名后最近阅读")
+
+        renamed.tap()
+        XCTAssertTrue(
+            waitHittable(
+                app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "第 2 页，共")).firstMatch,
+                timeout: 12
+            ),
+            "改名后打开没保住第 2 页进度\n\(app.debugDescription)"
+        )
+        shot(app, "10b-改名后仍第2页")
+        app.buttons["返回"].firstMatch.tap()
+        sleep(2)
+        app.terminate()
+
+        // 收尾：把名字改回去，别把后面的用例（以及重跑）带进「文件不见了」的状态
+        app.launchArguments = ["-frRename", "改名笔记.txt:示例笔记.txt"]
+        app.launch()
+        XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 30), "收尾启动失败")
+        app.terminate()
+    }
+
+    // MARK: - T6 + T5：EPUB 先出目录、点章排队、工具条项
+
+    /// `-frOpenDelayMs` 把「打开慢」这一档做成可控窗口（DEBUG 专用），
+    /// 好在 CI 上真的看到「正文加载中，目录可以先看」并点章，而不是只读代码相信它会出。
+    @MainActor
+    func testEpubOutlineThenToolbar() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-frOpenDelayMs", "1500"]
+        app.launch()
+        XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 30), "启动 30 秒内没出现标签栏")
+
+        let epub = app.staticTexts["示例书.epub"].firstMatch
+        guard epub.waitForExistence(timeout: 15) else {
+            return XCTFail("列表里没有 示例书.epub，CI 生成种子 EPUB 那一步没生效")
+        }
+        epub.tap()
+
+        let outlineLoading = app.descendants(matching: .any)
+            .matching(identifier: "epub.outlineLoading")
+            .firstMatch
+        XCTAssertTrue(
+            outlineLoading.waitForExistence(timeout: 6),
+            "打开 EPUB 时没有先出目录页（T6）\n\(app.debugDescription)"
+        )
+        shot(app, "04b-EPUB目录先出")
+
+        let chapter = app.buttons["第 1 章 测试章节"].firstMatch
+        XCTAssertTrue(waitHittable(chapter, timeout: 4), "目录页里没有章节行\n\(app.debugDescription)")
+        chapter.tap()
+        XCTAssertTrue(
+            app.staticTexts["正文就绪后跳到「第 1 章 测试章节」"].firstMatch.waitForExistence(timeout: 4),
+            "点章后没有显示待跳提示\n\(app.debugDescription)"
+        )
+        shot(app, "04c-EPUB待跳章节")
+
+        let backButton = app.buttons["返回"].firstMatch
+        XCTAssertTrue(waitHittable(backButton, timeout: 20), "正文没有就绪，EPUB 工具条没出来\n\(app.debugDescription)")
+
+        // T5：EPUB 工具条在模拟器上单独出一次证据（能力表：字号 / 目录 / 搜索 / 书签）
+        for item in ["字号大小", "目录", "搜索"] {
+            XCTAssertTrue(
+                waitHittable(app.buttons[item].firstMatch, timeout: 5),
+                "EPUB 工具条上没有「\(item)」\n\(app.debugDescription)"
+            )
+        }
+        XCTAssertTrue(
+            app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "书签")).firstMatch.exists,
+            "EPUB 工具条上没有「书签」"
+        )
+        shot(app, "04d-EPUB工具条")
+    }
+
+    // MARK: - U5：样张在深色 + 特大字下的实际观感
+
+    @MainActor
+    func testSamplePreviewDarkAndLarge() throws {
+        let app = XCUIApplication()
+        app.launch()
+        XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 30), "启动 30 秒内没出现标签栏")
+
+        // 1. 先把阅读主题切成深色（文本设置子页）
+        app.tabBars.buttons["设置"].tap()
+        let textSettings = buttonBeginning(with: "文本设置", in: app)
+        XCTAssertTrue(scrollToHittable(textSettings, in: app), "设置页没找到「文本设置」入口")
+        textSettings.tap()
+        let darkTheme = app.buttons["深色主题"]
+        XCTAssertTrue(scrollToHittable(darkTheme, in: app), "文本设置页没找到「深色主题」")
+        darkTheme.tap()
+        sleep(1)
+
+        // 2. 回文件库打开 TXT，字号面板切到特大字，拍样张
+        app.tabBars.buttons["文件库"].tap()
+        let txt = app.staticTexts["示例笔记.txt"].firstMatch
+        guard txt.waitForExistence(timeout: 15) else {
+            return XCTFail("列表里没有 示例笔记.txt")
+        }
+        txt.tap()
+        let sizeButton = app.buttons["字号大小"].firstMatch
+        XCTAssertTrue(waitHittable(sizeButton, timeout: 12), "TXT 工具条没有「字号大小」入口\n\(app.debugDescription)")
+        sizeButton.tap()
+        XCTAssertTrue(
+            app.staticTexts["样张（改动立刻生效）"].firstMatch.waitForExistence(timeout: 8),
+            "字号面板顶部没有样张预览"
+        )
+        let largeContrast = app.buttons["特大字版式"].firstMatch
+        XCTAssertTrue(waitHittable(largeContrast), "字号面板没有「特大字」预设")
+        largeContrast.tap()
+        sleep(1)
+        XCTAssertTrue(largeContrast.isSelected, "点「特大字」后预设没有进入选中态")
+        shot(app, "05c-样张深色特大字")
+        app.buttons["完成"].firstMatch.tap()
+        sleep(1)
+        shot(app, "05d-正文深色特大字")
+
+        // 3. 收尾：把主题改回浅色，别影响别的用例
+        app.buttons["返回"].firstMatch.tap()
+        sleep(1)
+        app.tabBars.buttons["设置"].tap()
+        let textSettingsAgain = buttonBeginning(with: "文本设置", in: app)
+        if scrollToHittable(textSettingsAgain, in: app) {
+            textSettingsAgain.tap()
+            let lightTheme = app.buttons["浅色主题"].firstMatch
+            if scrollToHittable(lightTheme, in: app) { lightTheme.tap() }
+        }
     }
 
     // MARK: - 辅助

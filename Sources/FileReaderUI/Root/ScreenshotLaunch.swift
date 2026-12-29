@@ -69,6 +69,32 @@ enum ScreenshotLaunch {
         #endif
     }
 
+    /// `-frRename "旧名:新名"`：模拟「App 没运行时文件在系统「文件」App 里被改名」。
+    /// 必须在 `PersistenceCascade.reconcile` 之前执行，才等价于真实的外部改名时序（T2）。
+    static func applyExternalRenameIfNeeded(in documents: URL) {
+        #if DEBUG
+        guard let spec = value(for: "-frRename") else { return }
+        let parts = spec.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
+        guard parts.count == 2 else { return }
+        let old = documents.appendingPathComponent(String(parts[0]))
+        let new = documents.appendingPathComponent(String(parts[1]))
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: old.path), !fm.fileExists(atPath: new.path) else { return }
+        try? fm.moveItem(at: old, to: new)
+        #endif
+    }
+
+    /// `-frOpenDelayMs <毫秒>`：给「打开慢」造一个可控的窗口，好在 CI 上拍到目录先出（T6）。
+    /// 只在 DEBUG 生效，Release 里永远为 nil。
+    static var openDelayMilliseconds: Int? {
+        #if DEBUG
+        guard let raw = value(for: "-frOpenDelayMs"), let ms = Int(raw), ms > 0 else { return nil }
+        return ms
+        #else
+        return nil
+        #endif
+    }
+
     #if DEBUG
     private static func value(for flag: String) -> String? {
         let arguments = ProcessInfo.processInfo.arguments

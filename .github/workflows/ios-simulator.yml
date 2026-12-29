@@ -256,6 +256,80 @@ jobs:
           shoot "06-回收站.png" -frSeedTrash "待删除笔记.txt" -frRecycleBin
           ls -l shots
 
+      # T6 / T5 的走查要有「目录够长」的 EPUB：40 章的目录先出才看得见，
+      # 工具条也才有章节可跳。现造最省事，不用把二进制样书塞进仓库。
+      - name: 生成示例 EPUB（40 章，T6/T5 走查用）
+        run: |
+          set -uo pipefail
+          DATA=$(xcrun simctl get_app_container "$UDID" "$BUNDLE_ID" data)
+          DOCS="$DATA/Documents"
+          python3 - "$DOCS/示例书.epub" <<'PY'
+          import sys, zipfile
+
+          path = sys.argv[1]
+          chapters = [(f"c{i:02d}", f"第 {i} 章 测试章节") for i in range(1, 41)]
+
+          container = """<?xml version="1.0" encoding="UTF-8"?>
+          <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+            <rootfiles>
+              <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
+            </rootfiles>
+          </container>"""
+
+          items = "\n".join(f'    <item id="{cid}" href="{cid}.xhtml" media-type="application/xhtml+xml"/>' for cid, _ in chapters)
+          spine = "\n".join(f'    <itemref idref="{cid}"/>' for cid, _ in chapters)
+          opf = f"""<?xml version="1.0" encoding="UTF-8"?>
+          <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="bookid" xml:lang="zh">
+            <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+              <dc:identifier id="bookid">urn:uuid:filereader-sample-0001</dc:identifier>
+              <dc:title>示例书</dc:title>
+              <dc:language>zh</dc:language>
+              <meta property="dcterms:modified">2026-12-29T00:00:00Z</meta>
+            </metadata>
+            <manifest>
+              <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+          {items}
+            </manifest>
+            <spine>
+          {spine}
+            </spine>
+          </package>"""
+
+          navItems = "\n".join(f'        <li><a href="{cid}.xhtml">{title}</a></li>' for cid, title in chapters)
+          nav = f"""<?xml version="1.0" encoding="UTF-8"?>
+          <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
+          <head><title>目录</title></head>
+          <body>
+            <nav epub:type="toc" id="toc">
+              <h1>目录</h1>
+              <ol>
+          {navItems}
+              </ol>
+            </nav>
+          </body>
+          </html>"""
+
+          def chapter(index, title):
+              return f"""<?xml version="1.0" encoding="UTF-8"?>
+          <html xmlns="http://www.w3.org/1999/xhtml">
+          <head><title>{title}</title></head>
+          <body>
+            <h1>{title}</h1>
+            <p>这是第 {index} 章的正文，用来验证 EPUB 的目录先出、翻页与工具条。</p>
+          </body>
+          </html>"""
+
+          with zipfile.ZipFile(path, "w") as z:
+              z.writestr(zipfile.ZipInfo("mimetype"), "application/epub+zip", compress_type=zipfile.ZIP_STORED)
+              z.writestr("META-INF/container.xml", container)
+              z.writestr("OEBPS/content.opf", opf)
+              z.writestr("OEBPS/nav.xhtml", nav)
+              for cid, title in chapters:
+                  z.writestr(f"OEBPS/{cid}.xhtml", chapter(cid[1:], title))
+          print("生成", path, "章节数", len(chapters))
+          PY
+          ls -l "$DOCS"
+
       - name: UI 点击走查（真实点击 + 录屏）
         # 不加 continue-on-error：测试挂了这一步就要挂，否则「job 绿了」不代表点击走查真通过
         run: |
@@ -345,6 +419,20 @@ jobs:
           .venv-shots/bin/python -m pip install --quiet --disable-pip-version-check pillow
           mkdir -p shots/diff
           .venv-shots/bin/python ci/compare_shots.py --current shots --golden ci/golden --report shots/diff
+
+      # 门禁本身要能变红，否则「比对通过」不代表它真的在比。
+      # `ci/test_compare_shots.py` 里 7 个用例：整图平挪 1px、局部改色等，
+      # 全部走与上面同一套 shot_key / 阈值 / 灰度逻辑，该红的必须 exit 1。
+      - name: 像素门禁自检（T4 会变红吗）
+        if: always()
+        run: |
+          set -uo pipefail
+          PY=.venv-shots/bin/python
+          if [ ! -x "$PY" ]; then
+            python3 -m venv .venv-shots
+            .venv-shots/bin/python -m pip install --quiet --disable-pip-version-check pillow
+          fi
+          "$PY" ci/test_compare_shots.py
 
       # 取证：截屏看不出「第二下点击有没有进到手势里」。DEBUG 包会把点按轨迹写到
       # Documents/tap.log，这里直接打印，顺便留进 artifact。
