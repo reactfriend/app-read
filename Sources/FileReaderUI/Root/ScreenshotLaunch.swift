@@ -8,7 +8,10 @@ import FileReaderCore
 /// 拍到「最近阅读 / 设置 / 回收站 / 阅读器」，只能让 App 自己按参数走进那一屏。
 ///
 /// 只在 DEBUG 生效：Release 里所有入口都返回空，正常启动行为与之前完全一致。
-enum ScreenshotLaunch {
+///
+/// `public` 是因为 `FileReaderEPUB` 是独立子包：EPUB 阅读器要知道「这次打开是不是
+/// 被 CI 放慢了」，只能通过这个公开入口读；成员除了下面这一项都是 internal。
+public enum ScreenshotLaunch {
 
     /// `-frTab library|recent|settings`
     static var tabIndex: Int? {
@@ -86,7 +89,7 @@ enum ScreenshotLaunch {
 
     /// `-frOpenDelayMs <毫秒>`：给「打开慢」造一个可控的窗口，好在 CI 上拍到目录先出（T6）。
     /// 只在 DEBUG 生效，Release 里永远为 nil。
-    static var openDelayMilliseconds: Int? {
+    public static var openDelayMilliseconds: Int? {
         #if DEBUG
         guard let raw = value(for: "-frOpenDelayMs"), let ms = Int(raw), ms > 0 else { return nil }
         return ms
