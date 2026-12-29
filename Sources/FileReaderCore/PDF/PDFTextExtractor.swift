@@ -28,5 +28,13 @@ public enum PDFTextExtractor {
         guard !parts.isEmpty else { return nil }
         return parts.joined(separator: "\n")
     }
+
+    /// 单页正文（朗读 T8 用）：按页取，避免一次抽出整本把内存拉高。
+    public static func pageText(in document: PDFDocument, at index: Int) -> String? {
+        guard index >= 0, index < document.pageCount, let page = document.page(at: index) else {
+            return nil
+        }
+        return page.string
+    }
 }
 #endif

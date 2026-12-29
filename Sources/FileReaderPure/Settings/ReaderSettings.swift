@@ -58,6 +58,72 @@ public enum ReaderMargin: String, CaseIterable, Codable, Sendable {
     }
 }
 
+/// 顶部进度显示方式（U4，参考 Kindle「进度显示可配」）。
+///
+/// 本地文件用户大多靠页码定位，所以默认仍是页码；剩下两种是「不想被页码干扰」
+/// 与「只想知道还剩多少」的偏好，三格式统一按这一项走。
+public enum ReaderProgressStyle: String, CaseIterable, Codable, Sendable {
+    case page
+    case percentRemaining
+    case hidden
+
+    public var title: String {
+        switch self {
+        case .page: return "页码"
+        case .percentRemaining: return "剩余百分比"
+        case .hidden: return "隐藏"
+        }
+    }
+}
+
+/// 顶部那行字的唯一来源：视图不自己拼字符串，三格式才不会各说各话。
+public enum ReaderProgressLabel {
+
+    /// 页码胶囊那句「第 x/y 页」——与既有 `PageNavigator.label` 同格式。
+    public static func pageLabel(pageIndex: Int, pageCount: Int) -> String {
+        PageNavigator.label(currentIndex: pageIndex, pageCount: pageCount)
+    }
+
+    /// 剩余百分比：按「已读多少」向上取整算出来，读到最后一页显示「已读完」。
+    public static func remainingPercent(pageIndex: Int, pageCount: Int) -> String? {
+        guard pageCount > 0, pageIndex >= 0 else { return nil }
+        if pageIndex >= pageCount - 1 { return "已读完" }
+        let done = Double(pageIndex + 1) / Double(pageCount)
+        let remaining = max(Int(((1 - done) * 100).rounded()), 1)
+        return "还剩 \(remaining)%"
+    }
+
+    /// 顶部整行文案：`nil` 表示这一项被用户关掉了，视图不显示任何进度。
+    public static func text(style: ReaderProgressStyle, pageIndex: Int, pageCount: Int) -> String? {
+        switch style {
+        case .page:
+            let label = pageLabel(pageIndex: pageIndex, pageCount: pageCount)
+            return label.isEmpty ? nil : label
+        case .percentRemaining:
+            return remainingPercent(pageIndex: pageIndex, pageCount: pageCount)
+        case .hidden:
+            return nil
+        }
+    }
+
+    /// EPUB 没有页码，只有 `progression`（0…1）：
+    /// - `.page` 沿用「已读 x%」（流式排版里百分比就等于页码）；
+    /// - `.percentRemaining` 换成正着数「还剩 x%」，与文本类一致；
+    /// - `.hidden` 整块不显示。
+    public static func text(style: ReaderProgressStyle, progression: Double) -> String? {
+        let clamped = Swift.min(Swift.max(progression, 0), 1)
+        let read = Int((clamped * 100).rounded())
+        switch style {
+        case .page:
+            return "已读 \(read)%"
+        case .percentRemaining:
+            return read >= 100 ? "已读完" : "还剩 \(max(100 - read, 1))%"
+        case .hidden:
+            return nil
+        }
+    }
+}
+
 public struct ReaderSettings: Codable, Equatable, Sendable {
     public static let fontSizeRange = 12...32
     public static let brightnessRange = 0.6...1.0
@@ -70,6 +136,8 @@ public struct ReaderSettings: Codable, Equatable, Sendable {
     public var margin: ReaderMargin
     public var pageTurnMode: PageTurnMode
     public var brightness: Double
+    /// 顶部进度显示方式（U4）。
+    public var topProgress: ReaderProgressStyle
     /// 文档 §10：行距与段距不在界面暴露，只保留默认值。
     public let lineHeight: Double
     public let paragraphSpacing: Double
@@ -81,6 +149,7 @@ public struct ReaderSettings: Codable, Equatable, Sendable {
         margin: ReaderMargin = .standard,
         pageTurnMode: PageTurnMode = .auto,
         brightness: Double = 1.0,
+        topProgress: ReaderProgressStyle = .page,
         lineHeight: Double = 1.6,
         paragraphSpacing: Double = 0.5
     ) {
@@ -90,6 +159,7 @@ public struct ReaderSettings: Codable, Equatable, Sendable {
         self.margin = margin
         self.pageTurnMode = pageTurnMode
         self.brightness = Self.brightnessRange.clamped(brightness)
+        self.topProgress = topProgress
         self.lineHeight = Self.lineHeightRange.clamped(lineHeight)
         self.paragraphSpacing = Self.paragraphSpacingRange.clamped(paragraphSpacing)
     }
@@ -107,6 +177,7 @@ public extension ReaderSettings {
         public var margin: ReaderMargin?
         public var pageTurnMode: PageTurnMode?
         public var brightness: Double?
+        public var topProgress: ReaderProgressStyle?
         public var lineHeight: Double?
         public var paragraphSpacing: Double?
 
@@ -117,6 +188,7 @@ public extension ReaderSettings {
             margin: ReaderMargin? = nil,
             pageTurnMode: PageTurnMode? = nil,
             brightness: Double? = nil,
+            topProgress: ReaderProgressStyle? = nil,
             lineHeight: Double? = nil,
             paragraphSpacing: Double? = nil
         ) {
@@ -126,6 +198,7 @@ public extension ReaderSettings {
             self.margin = margin
             self.pageTurnMode = pageTurnMode
             self.brightness = brightness
+            self.topProgress = topProgress
             self.lineHeight = lineHeight
             self.paragraphSpacing = paragraphSpacing
         }
@@ -133,7 +206,7 @@ public extension ReaderSettings {
         public var isEmpty: Bool {
             fontSize == nil && fontFamily == nil && theme == nil
                 && margin == nil && pageTurnMode == nil && brightness == nil
-                && lineHeight == nil && paragraphSpacing == nil
+                && topProgress == nil && lineHeight == nil && paragraphSpacing == nil
         }
     }
 
@@ -147,6 +220,7 @@ public extension ReaderSettings {
             margin: override.margin ?? margin,
             pageTurnMode: override.pageTurnMode ?? pageTurnMode,
             brightness: override.brightness.map { Self.brightnessRange.clamped($0) } ?? brightness,
+            topProgress: override.topProgress ?? topProgress,
             lineHeight: override.lineHeight.map { Self.lineHeightRange.clamped($0) } ?? lineHeight,
             paragraphSpacing: override.paragraphSpacing.map { Self.paragraphSpacingRange.clamped($0) } ?? paragraphSpacing
         )
@@ -161,6 +235,7 @@ public extension ReaderSettings {
             margin: margin == global.margin ? nil : margin,
             pageTurnMode: pageTurnMode == global.pageTurnMode ? nil : pageTurnMode,
             brightness: brightness == global.brightness ? nil : brightness,
+            topProgress: topProgress == global.topProgress ? nil : topProgress,
             lineHeight: abs(lineHeight - global.lineHeight) < 0.0001 ? nil : lineHeight,
             paragraphSpacing: abs(paragraphSpacing - global.paragraphSpacing) < 0.0001 ? nil : paragraphSpacing
         )
@@ -201,6 +276,12 @@ public extension ReaderSettings {
     func setting(brightness: Double) -> ReaderSettings {
         var copy = self
         copy.brightness = Self.brightnessRange.clamped(brightness)
+        return copy
+    }
+
+    func setting(topProgress: ReaderProgressStyle) -> ReaderSettings {
+        var copy = self
+        copy.topProgress = topProgress
         return copy
     }
 }
@@ -282,6 +363,7 @@ public extension ReaderSettings {
             margin: preset.margin,
             pageTurnMode: pageTurnMode,
             brightness: brightness,
+            topProgress: topProgress,
             lineHeight: preset.lineHeight,
             paragraphSpacing: paragraphSpacing
         )

@@ -59,6 +59,13 @@ public struct TXTReaderView: View {
     @State private var bookmarks = BookmarkStore(indexURL: BookmarkStore.defaultIndexURL())
     @State private var highlights = HighlightStore(indexURL: HighlightStore.defaultIndexURL())
 
+    /// 朗读（T8）：控制器在 Core 层，这里只管「按哪句高亮、读完翻页」。
+    @State private var speech = SpeechController()
+    /// 正在读的那一句在本页的矩形（整句跨行 = 行并集）
+    @State private var speechBox: CGRect?
+    /// 读完这一页自动翻页接着读（用户手动点「朗读本页」时打开，停止后不再翻）
+    @State private var autoContinueSpeech = false
+
     /// 整篇的段落范围：画线按段落点，序号用段落序号
     @State private var paragraphs: [NSRange] = []
     /// 本页每段的热区（UIKit 坐标，与正文绘制同一套测量）
@@ -123,7 +130,13 @@ public struct TXTReaderView: View {
             Text(item.text)
         }
         .task { load() }
-        .onDisappear { brightness.restore() }
+        .onDisappear {
+            // 离开阅读页就停：后台还在念同一本书是「听书」才会有的预期，这里不装
+            speech.stop()
+            brightness.restore()
+        }
+        .onChange(of: speech.currentChunkRange) { _, _ in refreshSpeechBox() }
+        .onChange(of: currentPage) { _, _ in refreshSpeechBox() }
         .onChange(of: settings?.brightness) { _, value in
             if let value { brightness.apply(value) }
         }
@@ -187,6 +200,16 @@ public struct TXTReaderView: View {
                         .padding(.top, Tokens.Spacing.xl + TXTTextStyle.topChromeInset)
                         .padding(.bottom, Tokens.Spacing.xl + TXTTextStyle.bottomChromeInset)
                         .transition(.opacity)
+                }
+
+                // 朗读高亮（T8）：只标「正在读的这句」，不盖住正文。
+                // 放在热区覆盖层下面一层，画线模式开着时仍以画线热区为准。
+                if attributed != nil, let speechBox {
+                    speechHighlight(speechBox)
+                        .padding(.horizontal, (settings?.margin.horizontalInset).map { CGFloat($0) } ?? 20)
+                        .padding(.top, Tokens.Spacing.xl + TXTTextStyle.topChromeInset)
+                        .padding(.bottom, Tokens.Spacing.xl + TXTTextStyle.bottomChromeInset)
+                        .allowsHitTesting(false)
                 }
 
                 if showToolbar {
@@ -315,7 +338,11 @@ public struct TXTReaderView: View {
         let items = ReaderToolbar.items(
             .text,
             engine: .text,
-            state: ReaderToolbarState(isBookmarked: marked, isHighlightActive: highlightMode)
+            state: ReaderToolbarState(
+                isBookmarked: marked,
+                isHighlightActive: highlightMode,
+                isSpeaking: speech.isSpeaking
+            )
         )
         return FRReaderToolbar(
             items: items,
@@ -330,6 +357,15 @@ public struct TXTReaderView: View {
                 findSeed = ""
                 showFind = true
             case .highlight: toggleHighlightMode()
+            case .listen:
+                // 朗读与画线互斥：画线模式开着时正文上是热区，朗读高亮会被遮住
+                if speech.isSpeaking {
+                    stopSpeech()
+                    notice = "已停止朗读"
+                } else {
+                    if highlightMode { toggleHighlightMode() }
+                    startSpeech()
+                }
             case .bookmarks: showBookmarks = true
             case .annotations, .bookmarkToggle: break
             }
@@ -389,10 +425,18 @@ public struct TXTReaderView: View {
     }
 
     /// 页码胶囊放在工具条右端：翻页是阅读里最高频的动作，得留在拇指区。
+    ///
+    /// U4：这一格显示什么由 `settings.topProgress` 决定——页码 / 剩余百分比 / 隐藏。
+    /// 位置不动（拇指区比顶部中间好够），只换文案或整块收起来。
     @ViewBuilder
     private var pageIndicator: some View {
-        let label = PageNavigator.label(currentIndex: currentPage, pageCount: pageRanges.count)
-        if !label.isEmpty {
+        let style = settings?.topProgress ?? .page
+        let label = ReaderProgressLabel.text(
+            style: style,
+            pageIndex: currentPage,
+            pageCount: pageRanges.count
+        )
+        if let label, !label.isEmpty {
             Button {
                 jumpDraft = ""
                 showJumpPrompt = true
@@ -553,6 +597,80 @@ public struct TXTReaderView: View {
             pageRange: currentRange,
             pageSize: lastPageSize
         )
+    }
+
+    /// 朗读高亮：淡黄底 + 细描边，透明到不压住字。
+    private func speechHighlight(_ rect: CGRect) -> some View {
+        ZStack(alignment: .topLeading) {
+            Color.clear
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(Color(Self.highlightColor).opacity(0.55))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(Color.accentColor.opacity(0.55), lineWidth: 1)
+                )
+                .frame(width: max(rect.width, 1), height: max(rect.height, 1))
+                .offset(x: rect.minX, y: rect.minY)
+        }
+        .accessibilityHidden(true)
+    }
+
+    /// 算出「正在读的这句」在当前页的矩形；这句不在当前页（跨页 / 已翻页）就把框清掉。
+    private func refreshSpeechBox() {
+        guard let attributed, let chunk = speech.currentChunkRange,
+              currentRange.length > 0, chunk.intersects(currentRange),
+              lastPageSize.width > 1, lastPageSize.height > 1 else {
+            speechBox = nil
+            return
+        }
+        speechBox = TextPaginator.boxes(
+            for: [chunk],
+            attributed: attributed,
+            pageRange: currentRange,
+            pageSize: lastPageSize
+        ).first?.rect
+    }
+
+    /// 开始朗读（T8 / U6）：从当前页第一个字起读，读完这本的这一页自动翻页接着读。
+    /// `location` 显式传入是为了「翻页后立刻接着读」——那一刻 `currentRange` 还是旧页的。
+    private func startSpeech(from location: Int? = nil) {
+        guard let text else {
+            notice = "这一页没有可朗读的正文"
+            return
+        }
+        let start = location ?? currentRange.location
+        guard currentRange.length > 0 else {
+            notice = "这一页没有可朗读的正文"
+            return
+        }
+        showToolbar = true
+        autoContinueSpeech = true
+        speech.onFinishAll = { continueSpeechAfterPage() }
+        speech.start(text: text, from: start)
+        speech.updateNowPlaying(
+            title: fileURL.lastPathComponent,
+            detail: ReaderProgressLabel.pageLabel(pageIndex: currentPage, pageCount: pageRanges.count)
+        )
+    }
+
+    private func stopSpeech() {
+        autoContinueSpeech = false
+        speech.onFinishAll = nil
+        speech.stop()
+        speechBox = nil
+    }
+
+    /// 读完一页：还有下一页就翻过去接着读，最后一页停下并说明。
+    private func continueSpeechAfterPage() {
+        guard autoContinueSpeech else { return }
+        guard currentPage + 1 < pageRanges.count else {
+            autoContinueSpeech = false
+            notice = "已读到最后一页"
+            return
+        }
+        let next = currentPage + 1
+        goTo(page: next)
+        startSpeech(from: pageRanges[next].location)
     }
 
     /// 书签键：库内相对路径，改名/移动后仍能对上（`BookmarkStore` 自己搬键）

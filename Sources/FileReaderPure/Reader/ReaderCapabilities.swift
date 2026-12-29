@@ -26,12 +26,15 @@ public struct ReaderCapabilities: OptionSet, Hashable, Sendable {
     public static let bookmarks = ReaderCapabilities(rawValue: 1 << 5)
     /// 「一按即加/删当前页书签」——只有 EPUB 的流式定位能这么用。
     public static let bookmarkToggle = ReaderCapabilities(rawValue: 1 << 6)
+    /// 朗读（T8 / U6）。入口放工具条内，不做悬浮球（避免遮挡正文）。
+    public static let listen = ReaderCapabilities(rawValue: 1 << 7)
 
-    /// TXT：字号 / 目录 / 搜索 / 画线 / 书签。
-    public static let text: ReaderCapabilities = [.textSettings, .outline, .search, .highlight, .bookmarks]
+    /// TXT：字号 / 目录 / 搜索 / 画线 / 朗读 / 书签。
+    public static let text: ReaderCapabilities = [.textSettings, .outline, .search, .highlight, .listen, .bookmarks]
     /// PDF：在 TXT 基础上多「显示注释」。
-    public static let pdf: ReaderCapabilities = [.textSettings, .outline, .search, .highlight, .annotations, .bookmarks]
+    public static let pdf: ReaderCapabilities = [.textSettings, .outline, .search, .highlight, .listen, .annotations, .bookmarks]
     /// EPUB：没有自绘画线，多一个「一按即加书签」（流式定位没有页码可画）。
+    /// EPUB 暂不接朗读：Readium 的正文要按 Locator 逐段取，等 T6 的按需解析一起做。
     public static let epub: ReaderCapabilities = [.textSettings, .outline, .search, .bookmarkToggle, .bookmarks]
 
     public static func standard(for engine: ReadingAnchor.Engine) -> ReaderCapabilities {
@@ -54,6 +57,7 @@ public struct ReaderToolbarItem: Identifiable, Equatable, Sendable {
         case annotations
         case bookmarks
         case bookmarkToggle
+        case listen
     }
 
     public let kind: Kind
@@ -90,6 +94,8 @@ public struct ReaderToolbarState: Equatable, Sendable {
     public var isOutlineEnabled: Bool
     /// 有没有书签可列（EPUB 书签列表）。
     public var isBookmarksEnabled: Bool
+    /// 正在朗读（T8）：工具条那一项要变成「停止朗读」并画实心。
+    public var isSpeaking: Bool
 
     public init(
         isBookmarked: Bool = false,
@@ -97,7 +103,8 @@ public struct ReaderToolbarState: Equatable, Sendable {
         isInking: Bool = false,
         annotationsVisible: Bool = true,
         isOutlineEnabled: Bool = true,
-        isBookmarksEnabled: Bool = true
+        isBookmarksEnabled: Bool = true,
+        isSpeaking: Bool = false
     ) {
         self.isBookmarked = isBookmarked
         self.isHighlightActive = isHighlightActive
@@ -105,19 +112,21 @@ public struct ReaderToolbarState: Equatable, Sendable {
         self.annotationsVisible = annotationsVisible
         self.isOutlineEnabled = isOutlineEnabled
         self.isBookmarksEnabled = isBookmarksEnabled
+        self.isSpeaking = isSpeaking
     }
 }
 
 public enum ReaderToolbar {
 
-    /// 能力表 → 工具条项，顺序即显示顺序（字号、目录、搜索、画线、注释、书签）。
+    /// 能力表 → 工具条项，顺序即显示顺序（字号、目录、搜索、画线、朗读、注释、书签）。
     public static func items(
         _ capabilities: ReaderCapabilities,
         engine: ReadingAnchor.Engine,
         state: ReaderToolbarState
     ) -> [ReaderToolbarItem] {
         let order: [ReaderToolbarItem.Kind] = [
-            .textSettings, .outline, .search, .highlight, .annotations, .bookmarkToggle, .bookmarks
+            .textSettings, .outline, .search, .highlight, .listen,
+            .annotations, .bookmarkToggle, .bookmarks
         ]
         return order
             .filter { kind in capabilities.contains(capability(for: kind)) }
@@ -189,6 +198,14 @@ public enum ReaderToolbar {
                 title: state.isBookmarked ? "书签（当前页已加）" : "书签",
                 systemImage: state.isBookmarked ? "bookmark.fill" : "bookmark"
             )
+
+        case .listen:
+            return ReaderToolbarItem(
+                kind: kind,
+                title: state.isSpeaking ? "停止朗读" : "朗读本页",
+                systemImage: state.isSpeaking ? "stop.circle.fill" : "speaker.wave.2",
+                isEmphasized: state.isSpeaking
+            )
         }
     }
 
@@ -201,6 +218,7 @@ public enum ReaderToolbar {
         case .annotations: return .annotations
         case .bookmarks: return .bookmarks
         case .bookmarkToggle: return .bookmarkToggle
+        case .listen: return .listen
         }
     }
 }

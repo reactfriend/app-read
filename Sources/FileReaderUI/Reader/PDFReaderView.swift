@@ -71,6 +71,9 @@ public struct PDFReaderView: View {
     @State private var selectionRect: CGRect = .zero
     @State private var clearSelectionToken = 0
 
+    /// 朗读（T8）：PDF 是固定版式，按页取字读，不做逐句高亮（无行级坐标映射）。
+    @State private var speech = SpeechController()
+
     // 批注列表跳转、评论输入
     @State private var jump: PDFJump?
     @State private var commentTarget: PDFSelection?
@@ -102,7 +105,10 @@ public struct PDFReaderView: View {
         // 画布底色跟阅读主题走（主题内部本身带深浅两套分量），不再写死黑
         .background(Tokens.palette(for: settings?.theme ?? .light).surface.ignoresSafeArea())
         .task { prepare() }
-        .onDisappear { brightness.restore() }
+        .onDisappear {
+            stopSpeech()
+            brightness.restore()
+        }
         .sheet(isPresented: $showPasswordPrompt) {
             PasswordPromptView(
                 fileName: fileURL.lastPathComponent,
@@ -197,7 +203,7 @@ public struct PDFReaderView: View {
             // 后者在模拟器实测里有坑：收起再展开时透明度回来了、命中判定没回来，
             // 界面看着有工具条、点上去没反应（AX 报 hit point {-1,-1}）。
             if showToolbar {
-                toolbar(controller: controller, palette: palette)
+                toolbar(document: document, controller: controller, palette: palette)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
@@ -346,6 +352,7 @@ public struct PDFReaderView: View {
     // 而 44pt 是 HIG 的命中区下限，不能再压。
     @ViewBuilder
     private func toolbar(
+        document: PDFDocument,
         controller: PDFAnnotationController,
         palette: Tokens.Palette
     ) -> some View {
@@ -360,7 +367,8 @@ public struct PDFReaderView: View {
             state: ReaderToolbarState(
                 isBookmarked: marked,
                 isInking: isInking,
-                annotationsVisible: annotationsVisible
+                annotationsVisible: annotationsVisible,
+                isSpeaking: speech.isSpeaking
             )
         )
 
@@ -374,6 +382,16 @@ public struct PDFReaderView: View {
             case .outline: showOutline = true
             case .search: showSearch = true
             case .highlight: toggleInking()
+            case .listen:
+                if speech.isSpeaking {
+                    stopSpeech()
+                    notice = "已停止朗读"
+                } else if isInking {
+                    // 手绘模式会截走点按，朗读高亮/翻页都不会有，先退出再说
+                    notice = "先结束画线再朗读"
+                } else {
+                    startSpeech(document: document)
+                }
             case .annotations:
                 controller.setAnnotationsHidden(annotationsVisible)
                 chromeRevision += 1
@@ -387,6 +405,29 @@ public struct PDFReaderView: View {
         }
     }
 
+    /// 朗读（T8）：按当前页取字读。PDF 不做自动翻页——翻页要靠 PDFView 的跳页通道，
+    /// 读一页就停，比读到一半突然跳页更可控。
+    private func startSpeech(document: PDFDocument) {
+        guard speech.isSpeaking == false else { return }
+        guard let text = PDFTextExtractor.pageText(in: document, at: currentPageIndex),
+              text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false else {
+            notice = "这一页没有可朗读的文字（可能是扫描件）"
+            return
+        }
+        showToolbar = true
+        speech.start(text: text, from: 0)
+        speech.updateNowPlaying(
+            title: fileURL.lastPathComponent,
+            detail: "第 \(currentPageIndex + 1) 页 / 共 \(pageCount) 页"
+        )
+        notice = "正在朗读第 \(currentPageIndex + 1) 页"
+    }
+
+    private func stopSpeech() {
+        speech.onFinishAll = nil
+        speech.stop()
+    }
+
     /// 页码胶囊（B20）：`3 / 12`，点一下可以跳页。
     ///
     /// 位置放在底部工具条右端而不是顶部中间：翻页是阅读里最高频的动作，
@@ -394,8 +435,13 @@ public struct PDFReaderView: View {
     /// 页数还没出来（0 页）时不显示，避免闪一个「1 / 0」。
     @ViewBuilder
     private func pageIndicator(palette: Tokens.Palette) -> some View {
-        let text = PageNavigator.label(currentIndex: currentPageIndex, pageCount: pageCount)
-        if !text.isEmpty {
+        // U4：页码 / 剩余百分比 / 隐藏，三格式同一套口径
+        let text = ReaderProgressLabel.text(
+            style: settings?.topProgress ?? .page,
+            pageIndex: currentPageIndex,
+            pageCount: pageCount
+        )
+        if let text, !text.isEmpty {
             Button {
                 jumpDraft = ""
                 showJumpPrompt = true

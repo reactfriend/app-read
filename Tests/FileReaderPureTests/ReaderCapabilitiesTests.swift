@@ -15,12 +15,12 @@ struct ReaderCapabilitiesTests {
 
     @Test func textToolbarMatchesSpec() {
         #expect(kinds(.standard(for: .text), engine: .text)
-            == [.textSettings, .outline, .search, .highlight, .bookmarks])
+            == [.textSettings, .outline, .search, .highlight, .listen, .bookmarks])
     }
 
     @Test func pdfToolbarAddsAnnotationsOnly() {
         let pdf = kinds(.standard(for: .pdf), engine: .pdf)
-        #expect(pdf == [.textSettings, .outline, .search, .highlight, .annotations, .bookmarks])
+        #expect(pdf == [.textSettings, .outline, .search, .highlight, .listen, .annotations, .bookmarks])
         #expect(!pdf.contains(.bookmarkToggle))
     }
 
@@ -29,6 +29,20 @@ struct ReaderCapabilitiesTests {
         #expect(epub == [.textSettings, .outline, .search, .bookmarkToggle, .bookmarks])
         #expect(!epub.contains(.highlight))
         #expect(!epub.contains(.annotations))
+        // EPUB 的朗读等 T6 的按需解析一起做，能力表里先不声明
+        #expect(!epub.contains(.listen))
+    }
+
+    @Test func listenFollowsSpeakingState() {
+        let idle = ReaderToolbar.item(kind: .listen, engine: .text, state: ReaderToolbarState())
+        let speaking = ReaderToolbar.item(
+            kind: .listen, engine: .text, state: ReaderToolbarState(isSpeaking: true)
+        )
+        #expect(idle.title == "朗读本页")
+        #expect(idle.systemImage == "speaker.wave.2")
+        #expect(!idle.isEmphasized)
+        #expect(speaking.title == "停止朗读")
+        #expect(speaking.isEmphasized)
     }
 
     @Test func bookmarkIconFollowsState() {

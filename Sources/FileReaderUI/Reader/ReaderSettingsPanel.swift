@@ -170,6 +170,20 @@ public struct ReaderSettingsPanel: View {
                     .frame(minWidth: 44, alignment: .trailing)
             }
 
+            row("进度") {
+                Picker("顶部进度", selection: Binding(
+                    get: { settings.topProgress },
+                    set: { settings = settings.setting(topProgress: $0) }
+                )) {
+                    ForEach(ReaderProgressStyle.allCases, id: \.self) { item in
+                        Text(item.title).tag(item)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .accessibilityLabel("进度显示方式")
+            }
+
             row("翻页") {
                 Picker("翻页方式", selection: Binding(
                     get: { settings.pageTurnMode },

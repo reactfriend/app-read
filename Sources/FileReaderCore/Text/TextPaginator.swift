@@ -86,9 +86,22 @@ public enum TextPaginator {
         pageRange: NSRange,
         pageSize: CGSize
     ) -> [ParagraphBox] {
+        boxes(for: paragraphs, attributed: attributed, pageRange: pageRange, pageSize: pageSize)
+    }
+
+    /// 任意字符范围 → 本页矩形（朗读高亮 T8 用它圈「正在读的那一句」）。
+    ///
+    /// 与 `paragraphBoxes` 完全同一条测量路径，只是范围不再是整段：
+    /// 一句可能跨两三行，取行的并集就是一个能罩住整句的矩形。
+    public static func boxes(
+        for ranges: [NSRange],
+        attributed: NSAttributedString,
+        pageRange: NSRange,
+        pageSize: CGSize
+    ) -> [ParagraphBox] {
         guard attributed.length > 0, pageRange.length > 0,
               pageSize.width > 1, pageSize.height > 1,
-              paragraphs.isEmpty == false else {
+              ranges.isEmpty == false else {
             return []
         }
 
@@ -111,8 +124,8 @@ public enum TextPaginator {
         CTFrameGetLineOrigins(frame, CFRange(location: 0, length: 0), &origins)
 
         var boxes: [ParagraphBox] = []
-        for (offset, paragraph) in paragraphs.enumerated() {
-            let visible = NSIntersectionRange(paragraph, pageRange)
+        for (offset, range) in ranges.enumerated() {
+            let visible = NSIntersectionRange(range, pageRange)
             guard visible.length > 0 else { continue }
 
             var union: CGRect?
@@ -139,7 +152,7 @@ public enum TextPaginator {
             }
 
             if let rect = union {
-                boxes.append(ParagraphBox(range: paragraph, rect: rect, index: offset))
+                boxes.append(ParagraphBox(range: range, rect: rect, index: offset))
             }
         }
 

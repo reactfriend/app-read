@@ -159,6 +159,49 @@ final class FileReaderUITests: XCTestCase {
         )
         shot(app, "03j-文本阅读器跳页回第1页")
 
+        // 2c-1. 朗读（T8 / U6）：入口在工具条内，点一下开始、同一格变成「停止朗读」
+        let listenButton = app.buttons["朗读本页"].firstMatch
+        XCTAssertTrue(waitHittable(listenButton), "TXT 工具条没有「朗读本页」\n\(app.debugDescription)")
+        listenButton.tap()
+        let stopListen = app.buttons["停止朗读"].firstMatch
+        XCTAssertTrue(
+            stopListen.waitForExistence(timeout: 6),
+            "点了朗读后工具条没变成「停止朗读」\n\(app.debugDescription)"
+        )
+        shot(app, "03n1-朗读中")
+        stopListen.tap()
+        XCTAssertTrue(
+            app.buttons["朗读本页"].firstMatch.waitForExistence(timeout: 6),
+            "停止朗读后工具条没回到「朗读本页」\n\(app.debugDescription)"
+        )
+
+        // 2c-1b. 顶部进度可配（U4）：隐藏 → 页码胶囊消失；改回页码 → 回来
+        let sizeButtonForProgress = app.buttons["字号大小"].firstMatch
+        XCTAssertTrue(waitHittable(sizeButtonForProgress), "TXT 工具条没有「字号大小」入口\n\(app.debugDescription)")
+        sizeButtonForProgress.tap()
+        let hideProgress = app.buttons["隐藏"].firstMatch
+        XCTAssertTrue(waitHittable(hideProgress), "字号面板没有「进度」选项里的「隐藏」\n\(app.debugDescription)")
+        hideProgress.tap()
+        app.buttons["完成"].firstMatch.tap()
+        sleep(1)
+        XCTAssertEqual(
+            app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "第 1 页，共")).count,
+            0,
+            "选了「隐藏」后页码胶囊还在\n\(app.debugDescription)"
+        )
+        shot(app, "03n2-进度已隐藏")
+
+        sizeButtonForProgress.tap()
+        let pageProgress = app.buttons["页码"].firstMatch
+        XCTAssertTrue(waitHittable(pageProgress), "字号面板没有「进度」选项里的「页码」\n\(app.debugDescription)")
+        pageProgress.tap()
+        app.buttons["完成"].firstMatch.tap()
+        sleep(1)
+        XCTAssertTrue(
+            waitHittable(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "第 1 页，共")).firstMatch, timeout: 6),
+            "改回「页码」后页码胶囊没有恢复\n\(app.debugDescription)"
+        )
+
         // 2c-2. 长按选句（U2）：先选内容 → 浮层选动作，不必先切画线模式
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.42))
             .press(forDuration: 0.8)

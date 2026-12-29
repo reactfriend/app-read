@@ -157,17 +157,23 @@ public struct EpubReaderView: View {
 
     private var bottomBar: some View {
         VStack(spacing: 0) {
-            // 进度：流式排版的页码没有意义，用百分比 + 细进度条
-            VStack(spacing: Tokens.Spacing.xxs) {
-                ProgressView(value: min(max(model.progression, 0), 1))
-                    .tint(Tokens.UI.tint)
-                Text("已读 \(Int((model.progression * 100).rounded()))%")
-                    .font(Tokens.textStyle(.caption2))
-                    .foregroundStyle(Tokens.UI.secondaryLabel)
-                    .monospacedDigit()
+            // 进度：流式排版的页码没有意义，用百分比 + 细进度条。
+            // U4：显示方式跟文本类同一套设置（页码 / 剩余百分比 / 隐藏）。
+            if let progressText = ReaderProgressLabel.text(
+                style: settings?.topProgress ?? .page,
+                progression: model.progression
+            ) {
+                VStack(spacing: Tokens.Spacing.xxs) {
+                    ProgressView(value: min(max(model.progression, 0), 1))
+                        .tint(Tokens.UI.tint)
+                    Text(progressText)
+                        .font(Tokens.textStyle(.caption2))
+                        .foregroundStyle(Tokens.UI.secondaryLabel)
+                        .monospacedDigit()
+                }
+                .padding(.horizontal, Tokens.Spacing.l)
+                .padding(.top, Tokens.Spacing.s)
             }
-            .padding(.horizontal, Tokens.Spacing.l)
-            .padding(.top, Tokens.Spacing.s)
 
             // T5：项由能力表生成——EPUB 没有自绘画线，多一个「一按即加书签」
             FRReaderToolbar(
@@ -192,7 +198,8 @@ public struct EpubReaderView: View {
                     let on = model.toggleBookmark()
                     flash(on ? "已加书签" : "已取消书签")
                 case .bookmarks: showBookmarks = true
-                case .highlight, .annotations: break
+                // EPUB 暂不接朗读（正文要按 Locator 取），T6 一起做
+                case .highlight, .annotations, .listen: break
                 }
             } leading: {
                 chromeButton("返回", systemImage: "chevron.left") { dismiss() }
