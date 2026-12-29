@@ -58,8 +58,17 @@ final class PaginationCacheTimingTests: XCTestCase {
         let warmMilliseconds = Date().timeIntervalSince(warmStart) * 1000
 
         XCTAssertEqual(rebuilt, coldRanges, "缓存重建出来的页区间与冷启动结果不一致，命中会跳字")
-        print("T3 分页计时：冷启动 \(String(format: "%.1f", coldMilliseconds)) ms，"
-            + "缓存命中 \(String(format: "%.1f", warmMilliseconds)) ms（\(coldRanges.count) 页）")
-        XCTAssertLessThan(warmMilliseconds, 100, "缓存命中路径超过 100ms，用户仍要等一次量页")
+        let report = "T3 分页计时：冷启动 \(String(format: "%.1f", coldMilliseconds)) ms，"
+            + "缓存命中 \(String(format: "%.1f", warmMilliseconds)) ms（\(coldRanges.count) 页）"
+        print(report)
+        // `swift test` 默认不回显通过用例的 stdout，数字要留成文件才拿得到证据（CI 会 cat 出来）
+        let reportURL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+            .appendingPathComponent("build/t3-timing.txt")
+        try? FileManager.default.createDirectory(
+            at: reportURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        try? (report + "\n").write(to: reportURL, atomically: true, encoding: .utf8)
+        XCTAssertLessThan(warmMilliseconds, 100, "缓存命中路径超过 100ms，用户仍要等一次量页：\(report)")
     }
 }

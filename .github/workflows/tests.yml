@@ -57,6 +57,11 @@ jobs:
           swift --version
       - name: swift test（Pure + Core）
         run: swift test --parallel
+      # T3 的耗时数字：`swift test` 不回显通过用例的 stdout，
+      # 用例把计时写进 build/t3-timing.txt，这里打出来，日志里才有可引用的实测值。
+      - name: 打印分页计时（T3）
+        if: always()
+        run: cat build/t3-timing.txt || echo "没有生成 build/t3-timing.txt（用例没跑到或写盘失败）"
       # 这一步和 ios-simulator 共用同一个 key：谁先跑谁把 Readium 的解析结果填进去，
       # 后面的 iOS 编译就不用再拉一遍依赖（实测「只编译」164s 里相当一部分是拉包）。
       - name: 缓存 SwiftPM 依赖
