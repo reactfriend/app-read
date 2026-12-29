@@ -617,14 +617,14 @@ public struct TXTReaderView: View {
 
     /// 算出「正在读的这句」在当前页的矩形；这句不在当前页（跨页 / 已翻页）就把框清掉。
     private func refreshSpeechBox() {
-        guard let attributed, let chunk = speech.currentChunkRange,
-              currentRange.length > 0, chunk.intersects(currentRange),
+        guard let attributed, let chunkRange = speech.currentChunkRange,
+              currentRange.length > 0, NSIntersectionRange(chunkRange, currentRange).length > 0,
               lastPageSize.width > 1, lastPageSize.height > 1 else {
             speechBox = nil
             return
         }
         speechBox = TextPaginator.boxes(
-            for: [chunk],
+            for: [chunkRange],
             attributed: attributed,
             pageRange: currentRange,
             pageSize: lastPageSize

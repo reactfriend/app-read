@@ -332,8 +332,10 @@ jobs:
       # T4：排版类改动（行距 / 页边距 / 笔迹偏移 / 工具条项数）不靠人眼翻截图，
       # 与 ci/golden/ 的基准图做灰度比对，超阈值直接失败并留下差异图。
       # 基准目录为空时脚本自行跳过（退出 0），所以首次接入不会把 CI 打红。
+      # 本轮根本没产出截图（编译失败 / 走查没跑到）时不跑：那种情况第 11 步已经红了，
+      # 再叠一个「全部缺图」只会把真正的失败原因埋掉。
       - name: 排版像素级回归（T4）
-        if: always()
+        if: always() && hashFiles('shots/*.png') != ''
         run: |
           set -uo pipefail
           # runner 的 Homebrew Python 是 externally-managed（PEP 668），
