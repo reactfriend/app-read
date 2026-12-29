@@ -92,6 +92,16 @@ def main() -> int:
         if code != 0 or "跳过" not in out:
             failures.append("没有基准时应跳过")
 
+        # 7 基准名与本次名只差「_0_UUID」后缀：按归一 key 对齐，仍能比上
+        make(os.path.join(current, "page.png"))
+        make(
+            os.path.join(current, "page_0_05263DB7-2312-4379-B8B8-23C4A06E9791.png")
+        )
+        os.remove(os.path.join(current, "page.png"))
+        code, out = run(current, golden, report)
+        if code != 0 or "ok" not in out:
+            failures.append("带 UUID 后缀的截图应按归一名字对齐（期望 ok）")
+
         report_path = os.path.join(report, "report.json")
         if os.path.exists(report_path):
             with open(report_path, encoding="utf-8") as handle:
@@ -102,7 +112,7 @@ def main() -> int:
         for item in failures:
             print(" -", item)
         return 1
-    print("[T4 自检] 6 个用例全部符合预期")
+    print("[T4 自检] 7 个用例全部符合预期")
     return 0
 
 

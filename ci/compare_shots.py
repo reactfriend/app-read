@@ -23,6 +23,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 from dataclasses import dataclass, asdict
 
@@ -37,6 +38,19 @@ DEFAULTS = {
     "top_crop": 0.12,     # 顶部状态栏
     "tolerance": 8,       # 灰度容差
 }
+
+# xcresult 导出的附件名会带「_序号_UUID」后缀，每次运行都不一样：
+# 03h-文本阅读器_0_05263DB7-2312-4379-B8B8-23C4A06E9791.png
+# 基准图不可能跟着每次变，所以比对按去掉后缀的名字对齐。
+_UUID_SUFFIX = re.compile(
+    r"_\d+_[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$"
+)
+
+
+def shot_key(filename: str) -> str:
+    """把截图文件名归一成稳定的 key（去掉扩展名与随机后缀）。"""
+    stem = filename[:-4] if filename.lower().endswith(".png") else filename
+    return _UUID_SUFFIX.sub("", stem)
 
 
 @dataclass
@@ -119,10 +133,19 @@ def main() -> int:
     os.makedirs(args.report, exist_ok=True)
     results: list[ShotResult] = []
 
+    # 本次截图按归一 key 建索引：基准图叫「03h-文本阅读器.png」，
+    # 本次可能是「03h-文本阅读器_0_<UUID>.png」，两边都对得上。
+    current_by_key: dict[str, str] = {}
+    if os.path.isdir(args.current):
+        for candidate in sorted(os.listdir(args.current)):
+            if not candidate.lower().endswith(".png"):
+                continue
+            current_by_key.setdefault(shot_key(candidate), os.path.join(args.current, candidate))
+
     for name in goldens:
         golden_path = os.path.join(args.golden, name)
-        current_path = os.path.join(args.current, name)
-        if not os.path.exists(current_path):
+        current_path = current_by_key.get(shot_key(name))
+        if not current_path or not os.path.exists(current_path):
             results.append(ShotResult(name=name, status="missing"))
             print(f"[T4] {name}: missing（缺截图）")
             continue
