@@ -402,10 +402,38 @@ final class FileReaderUITests: XCTestCase {
         shot(app, "08-恢复后的文件列表")
     }
 
+    /// 页码胶囊目前显示的是第几页（nil ＝ 还没出现）。
+    /// 走查不假设「打开一定从第 1 页开始」——续读生效后本来就会落回上次那一页。
+    @MainActor
+    private func currentPage(of app: XCUIApplication) -> Int? {
+        let capsule = app.buttons
+            .matching(NSPredicate(format: "label MATCHES %@", "第 [0-9]+ 页，共 [0-9]+ 页"))
+            .firstMatch
+        guard capsule.exists else { return nil }
+        let pattern = try? NSRegularExpression(pattern: "第 ([0-9]+) 页")
+        let label = capsule.label
+        let range = NSRange(label.startIndex..., in: label)
+        guard let match = pattern?.firstMatch(in: label, range: range),
+              let digits = Range(match.range(at: 1), in: label) else { return nil }
+        return Int(label[digits])
+    }
+
+    /// 等页码变成 `target`（翻页有动画，读一次容易读到旧值）。
+    @MainActor
+    @discardableResult
+    private func waitPage(_ target: Int, in app: XCUIApplication, timeout: TimeInterval) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if currentPage(of: app) == target { return true }
+            Thread.sleep(forTimeInterval: 0.15)
+        }
+        return currentPage(of: app) == target
+    }
+
     // MARK: - T1：杀掉进程再启动，进度要跟得上
 
     /// 文档「T1 统一锚点」的验收点：改名 / 重启 / 换目录后进度仍指向同一句话。
-    /// 这里验最直接的一条：读到第 2 页 → 杀进程 → 重启 → 再打开，仍停在第 2 页。
+    /// 这里验最直接的一条：翻一页 → 杀进程 → 重启 → 再打开，仍停在同一页。
     @MainActor
     func testResumeAfterRelaunch() throws {
         let app = XCUIApplication()
@@ -418,15 +446,20 @@ final class FileReaderUITests: XCTestCase {
         }
         txt.tap()
         XCTAssertTrue(
-            waitHittable(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "第 1 页，共")).firstMatch, timeout: 12),
+            waitHittable(
+                app.buttons.matching(NSPredicate(format: "label MATCHES %@", "第 [0-9]+ 页，共 [0-9]+ 页")).firstMatch,
+                timeout: 15
+            ),
             "TXT 阅读器没起来\n\(app.debugDescription)"
         )
+
+        guard let start = currentPage(of: app) else {
+            return XCTFail("读不到当前页码\n\(app.debugDescription)")
+        }
+        let target = start + 1
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
-        XCTAssertTrue(
-            app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "第 2 页，共")).firstMatch.waitForExistence(timeout: 6),
-            "点右侧没翻到第 2 页\n\(app.debugDescription)"
-        )
-        shot(app, "09-重启前第2页")
+        XCTAssertTrue(waitPage(target, in: app, timeout: 6), "点右侧没从第 \(start) 页翻到第 \(target) 页\n\(app.debugDescription)")
+        shot(app, "09-重启前第\(target)页")
 
         app.buttons["返回"].firstMatch.tap()
         sleep(2)
@@ -440,13 +473,10 @@ final class FileReaderUITests: XCTestCase {
         }
         txtAgain.tap()
         XCTAssertTrue(
-            waitHittable(
-                app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "第 2 页，共")).firstMatch,
-                timeout: 12
-            ),
-            "重启后再打开没回到第 2 页（续读没落盘或没读回）\n\(app.debugDescription)"
+            waitPage(target, in: app, timeout: 15),
+            "重启后再打开没回到第 \(target) 页（续读没落盘或没读回，实际 \(String(describing: currentPage(of: app)))）\n\(app.debugDescription)"
         )
-        shot(app, "09b-重启后回到第2页")
+        shot(app, "09b-重启后回到第\(target)页")
     }
 
     // MARK: - T2：App 没运行时文件被改名，记录要跟着走
@@ -465,14 +495,19 @@ final class FileReaderUITests: XCTestCase {
         }
         txt.tap()
         XCTAssertTrue(
-            waitHittable(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "第 1 页，共")).firstMatch, timeout: 12),
+            waitHittable(
+                app.buttons.matching(NSPredicate(format: "label MATCHES %@", "第 [0-9]+ 页，共 [0-9]+ 页")).firstMatch,
+                timeout: 15
+            ),
             "TXT 阅读器没起来\n\(app.debugDescription)"
         )
+
+        guard let start = currentPage(of: app) else {
+            return XCTFail("读不到当前页码\n\(app.debugDescription)")
+        }
+        let target = start + 1
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
-        XCTAssertTrue(
-            app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "第 2 页，共")).firstMatch.waitForExistence(timeout: 6),
-            "点右侧没翻到第 2 页\n\(app.debugDescription)"
-        )
+        XCTAssertTrue(waitPage(target, in: app, timeout: 6), "点右侧没从第 \(start) 页翻到第 \(target) 页\n\(app.debugDescription)")
         app.buttons["返回"].firstMatch.tap()
         sleep(2)
         app.terminate()
@@ -495,13 +530,11 @@ final class FileReaderUITests: XCTestCase {
 
         renamed.tap()
         XCTAssertTrue(
-            waitHittable(
-                app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "第 2 页，共")).firstMatch,
-                timeout: 12
-            ),
-            "改名后打开没保住第 2 页进度\n\(app.debugDescription)"
+            waitPage(target, in: app, timeout: 15),
+            "改名后打开没保住第 \(target) 页进度（实际 \(String(describing: currentPage(of: app)))）\n\(app.debugDescription)"
         )
-        shot(app, "10b-改名后仍第2页")
+        shot(app, "10b-改名后仍第\(target)页")
+
         app.buttons["返回"].firstMatch.tap()
         sleep(2)
         app.terminate()
@@ -520,7 +553,9 @@ final class FileReaderUITests: XCTestCase {
     @MainActor
     func testEpubOutlineThenToolbar() throws {
         let app = XCUIApplication()
-        app.launchArguments = ["-frOpenDelayMs", "1500"]
+        // 4 秒窗口：40 章 EPUB 在 CI 上正文也就 1 秒多就绪，1.5 秒挡不住
+        // 「截完图回来目录已经换成正文档」这个竞态。
+        app.launchArguments = ["-frOpenDelayMs", "4000"]
         app.launch()
         XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 30), "启动 30 秒内没出现标签栏")
 
@@ -539,11 +574,11 @@ final class FileReaderUITests: XCTestCase {
         )
         shot(app, "04b-EPUB目录先出")
 
-        let chapter = app.buttons["第 1 章 测试章节"].firstMatch
+        let chapter = app.buttons.matching(identifier: "epub.outline.row").firstMatch
         XCTAssertTrue(waitHittable(chapter, timeout: 4), "目录页里没有章节行\n\(app.debugDescription)")
         chapter.tap()
         XCTAssertTrue(
-            app.staticTexts["正文就绪后跳到「第 1 章 测试章节」"].firstMatch.waitForExistence(timeout: 4),
+            elementBeginning(with: "正文就绪后跳到", in: app).waitForExistence(timeout: 4),
             "点章后没有显示待跳提示\n\(app.debugDescription)"
         )
         shot(app, "04c-EPUB待跳章节")

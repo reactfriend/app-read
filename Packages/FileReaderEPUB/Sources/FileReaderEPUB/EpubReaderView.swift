@@ -196,6 +196,9 @@ public struct EpubReaderView: View {
                 }
                 .buttonStyle(.plain)
                 .frame(minHeight: Tokens.minHitTarget)
+                // 走查按「第 1 行」定位，不赌标题文案：目录读的是 EPUB 里的 nav 标题，
+                // 各家出版社的写法（空格、全角、编号格式）都不一样。
+                .accessibilityIdentifier("epub.outline.row")
             }
             .listStyle(.plain)
 
