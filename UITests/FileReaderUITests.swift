@@ -57,25 +57,40 @@ final class FileReaderUITests: XCTestCase {
         sleep(4) // 等 PDF 首屏渲染，太早点在白页上
         let back = app.buttons["返回"]
         XCTAssertTrue(waitHittable(back), "打开阅读器后工具条应默认展开，「返回」却不可点\n\(app.debugDescription)")
+        let outlineButton = app.buttons["目录"].firstMatch
         shot(app, "02-阅读器工具条展开")
 
         let body = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45))
+        let textSettingsButton = app.buttons["字号大小"]
         body.tap()
         sleep(1)
         // 先留证据再断言：失败时也有一张图说明当时工具条到底长什么样
         shot(app, "03-阅读器工具条收起")
+        // 2026-12-30 布局：点正文只收底部「其他功能」；顶部返回/目录/搜索/书签长期固定
         XCTAssertFalse(
+            waitHittable(textSettingsButton, timeout: 2),
+            "点正文后底部工具条应收起，「字号大小」却仍可点\n\(app.debugDescription)"
+        )
+        XCTAssertTrue(
             waitHittable(back, timeout: 2),
-            "点正文后工具条应收起，「返回」却仍可点\n\(app.debugDescription)"
+            "顶部栏是长期固定的，收起底部工具条后「返回」不应跟着消失\n\(app.debugDescription)"
+        )
+        XCTAssertTrue(
+            waitHittable(outlineButton, timeout: 2),
+            "顶部栏是长期固定的，「目录」不应跟着底部工具条一起收起\n\(app.debugDescription)"
         )
 
         body.tap()
         sleep(1)
         shot(app, "03b-阅读器工具条再展开")
-        XCTAssertTrue(waitHittable(back), "再点正文工具条应重新展开，「返回」不可点\n\(app.debugDescription)")
+        XCTAssertTrue(
+            waitHittable(textSettingsButton),
+            "再点正文底部工具条应重新展开，「字号大小」不可点\n\(app.debugDescription)"
+        )
 
         // 2b. 工具条新项：目录 / 书签（不弹键盘的先做）/ 搜索（需求第 5 条）
-        let outline = app.buttons["目录"]
+        // 三项都在顶部固定栏，不用先点正文把它叫出来
+        let outline = outlineButton
         XCTAssertTrue(waitHittable(outline), "工具条上没有「目录」")
         outline.tap()
         XCTAssertTrue(
@@ -586,18 +601,35 @@ final class FileReaderUITests: XCTestCase {
         let backButton = app.buttons["返回"].firstMatch
         XCTAssertTrue(waitHittable(backButton, timeout: 20), "正文没有就绪，EPUB 工具条没出来\n\(app.debugDescription)")
 
-        // T5：EPUB 工具条在模拟器上单独出一次证据（能力表：字号 / 目录 / 搜索 / 书签）
-        for item in ["字号大小", "目录", "搜索"] {
+        // T5（2026-12-30 分区）：顶部固定栏 = 目录 / 搜索 / 书签，底部「其他功能」= 字号 / 加书签
+        for item in ["目录", "搜索"] {
             XCTAssertTrue(
                 waitHittable(app.buttons[item].firstMatch, timeout: 5),
-                "EPUB 工具条上没有「\(item)」\n\(app.debugDescription)"
+                "EPUB 顶部固定栏上没有「\(item)」\n\(app.debugDescription)"
             )
         }
         XCTAssertTrue(
             app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "书签")).firstMatch.exists,
-            "EPUB 工具条上没有「书签」"
+            "EPUB 顶部固定栏上没有「书签」"
+        )
+        let epubTextSettings = app.buttons["字号大小"].firstMatch
+        XCTAssertTrue(
+            waitHittable(epubTextSettings, timeout: 5),
+            "EPUB 底部工具条上没有「字号大小」\n\(app.debugDescription)"
         )
         shot(app, "04d-EPUB工具条")
+
+        // 点正文只收底部：字号消失，目录仍在（顶栏长期固定）
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        sleep(1)
+        XCTAssertFalse(
+            waitHittable(epubTextSettings, timeout: 2),
+            "点正文后 EPUB 底部工具条应收起，「字号大小」却仍可点\n\(app.debugDescription)"
+        )
+        XCTAssertTrue(
+            waitHittable(app.buttons["目录"].firstMatch, timeout: 2),
+            "EPUB 顶部固定栏的「目录」不应跟着底部一起收起\n\(app.debugDescription)"
+        )
     }
 
     // MARK: - U5：样张在深色 + 特大字下的实际观感

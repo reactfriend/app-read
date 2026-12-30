@@ -71,18 +71,27 @@ public struct EpubReaderView: View {
                             notice = message
                         }
                     )
-                    .ignoresSafeArea()
                 }
             }
         }
         .overlay { tapZone }
+        // 2026-12-30 布局：顶部长期固定（返回 / 目录 · 文件名 · 搜索 / 书签），
+        // 底部只放「其他功能」（字号、加书签）。这里不动 `.ignoresSafeArea()` 的来源：
+        // 顶栏用 safeAreaInset 固定占高，正文自己贴合它的下沿；底栏仍是按需插入，
+        // 两者互不影响——这样切换底栏时正文不会因为顶部再量一次而跳位。
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if model.phase == .ready {
+                topBar
+            }
+        }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if model.phase == .ready, showToolbar {
                 bottomBar
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
-        .statusBarHidden(!showToolbar)
+        // 顶栏常驻后状态栏必须常收：留着状态栏，标题栏会在「有状态栏 / 无状态栏」两档安全区之间跳
+        .statusBarHidden(true)
         .overlay(alignment: .bottom) {
             if let notice {
                 Text(notice)
@@ -158,6 +167,38 @@ public struct EpubReaderView: View {
                     .accessibilityLabel("显示或隐藏工具条")
                     .accessibilityAddTraits(.isButton)
             }
+        }
+    }
+
+    // MARK: - 顶部固定栏
+
+    /// 左「返回 + 目录」、中「书名」、右「搜索 + 书签」——和 TXT / PDF 同一套组件。
+    private var topBar: some View {
+        let items = ReaderToolbar.topItems(
+            .epub,
+            engine: .epub,
+            state: ReaderToolbarState(
+                isBookmarked: model.isCurrentBookmarked,
+                isOutlineEnabled: !model.toc.isEmpty,
+                isBookmarksEnabled: !model.bookmarks.isEmpty
+            )
+        )
+        return FRReaderTopBar(
+            title: model.title.isEmpty ? fileURL.lastPathComponent : model.title,
+            items: items,
+            labelColor: Tokens.UI.label,
+            surfaceColor: Tokens.UI.background,
+            onBack: { dismiss() },
+            onTap: handleTopBarTap
+        )
+    }
+
+    private func handleTopBarTap(_ kind: ReaderToolbarItem.Kind) {
+        switch kind {
+        case .outline: showTOC = true
+        case .search: showSearch = true
+        case .bookmarks: showBookmarks = true
+        case .textSettings, .highlight, .listen, .annotations, .bookmarkToggle: break
         }
     }
 
@@ -241,9 +282,10 @@ public struct EpubReaderView: View {
                 .padding(.top, Tokens.Spacing.s)
             }
 
-            // T5：项由能力表生成——EPUB 没有自绘画线，多一个「一按即加书签」
+            // 底部「其他功能」（2026-12-30）：字号、一按加书签。
+            // 目录 / 搜索 / 书签列表已上移到顶部固定栏，这里不再重复。
             FRReaderToolbar(
-                items: ReaderToolbar.items(
+                items: ReaderToolbar.bottomItems(
                     .epub,
                     engine: .epub,
                     state: ReaderToolbarState(
@@ -258,22 +300,13 @@ public struct EpubReaderView: View {
             ) { kind in
                 switch kind {
                 case .textSettings: showSettings = true
-                case .outline: showTOC = true
-                case .search: showSearch = true
                 case .bookmarkToggle:
                     let on = model.toggleBookmark()
                     flash(on ? "已加书签" : "已取消书签")
-                case .bookmarks: showBookmarks = true
+                // 目录 / 搜索 / 书签走顶部固定栏（`handleTopBarTap`）；
                 // EPUB 暂不接朗读（正文要按 Locator 取），T6 一起做
-                case .highlight, .annotations, .listen: break
+                case .outline, .search, .bookmarks, .highlight, .annotations, .listen: break
                 }
-            } leading: {
-                chromeButton("返回", systemImage: "chevron.left") { dismiss() }
-            } trailing: {
-                Text(model.title.isEmpty ? fileURL.lastPathComponent : model.title)
-                    .font(Tokens.textStyle(.caption))
-                    .foregroundStyle(Tokens.UI.secondaryLabel)
-                    .lineLimit(1)
             }
         }
         .frame(maxWidth: .infinity)

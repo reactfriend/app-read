@@ -118,6 +118,41 @@ public struct ReaderToolbarState: Equatable, Sendable {
 
 public enum ReaderToolbar {
 
+    /// 阅读页工具条分成两区（2026-12-30 布局调整）：
+    /// - 顶部**长期固定**：左「返回 + 目录」、中「文件名」、右「搜索 + 书签」——定位类动作一直在手边；
+    /// - 底部随点按显隐：「其他功能」——字号、画线、注释、朗读、加书签。
+    ///
+    /// 分区写在这里而不是各视图里：哪个引擎的哪一项在上 / 在下只有一处答案。
+    public enum Area: String, Sendable {
+        case top
+        case bottom
+    }
+
+    /// 顶部那三格（从左到右：目录、搜索、书签）。返回与文件名由视图自己画，不算工具条项。
+    public static let topKinds: [ReaderToolbarItem.Kind] = [.outline, .search, .bookmarks]
+
+    public static func area(for kind: ReaderToolbarItem.Kind) -> Area {
+        topKinds.contains(kind) ? .top : .bottom
+    }
+
+    /// 能力表 → 顶部固定区的项（顺序即显示顺序）。
+    public static func topItems(
+        _ capabilities: ReaderCapabilities,
+        engine: ReadingAnchor.Engine,
+        state: ReaderToolbarState
+    ) -> [ReaderToolbarItem] {
+        items(capabilities, engine: engine, state: state).filter { area(for: $0.kind) == .top }
+    }
+
+    /// 能力表 → 底部「其他功能」的项。
+    public static func bottomItems(
+        _ capabilities: ReaderCapabilities,
+        engine: ReadingAnchor.Engine,
+        state: ReaderToolbarState
+    ) -> [ReaderToolbarItem] {
+        items(capabilities, engine: engine, state: state).filter { area(for: $0.kind) == .bottom }
+    }
+
     /// 能力表 → 工具条项，顺序即显示顺序（字号、目录、搜索、画线、朗读、注释、书签）。
     public static func items(
         _ capabilities: ReaderCapabilities,

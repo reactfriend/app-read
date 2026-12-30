@@ -251,11 +251,10 @@ public struct TXTReaderView: View {
             // 版式预设（U3）会连带改行距 / 段距，不重排的话页码与缓存都对不上
             .onChange(of: settings?.lineHeight) { _, _ in repaginateNow() }
             .onChange(of: settings?.paragraphSpacing) { _, _ in repaginateNow() }
+            // 顶部固定栏（2026-12-30）：不跟 `showToolbar` 走——返回 / 目录 / 搜索 / 书签
+            // 一直在，点正文只收底部的「其他功能」。
             .overlay(alignment: .top) {
-                if showToolbar {
-                    topChrome
-                        .transition(.opacity)
-                }
+                topBar
             }
         }
         .ignoresSafeArea(edges: .bottom)
@@ -325,43 +324,45 @@ public struct TXTReaderView: View {
 
     // MARK: - 顶部 / 底部
 
-    private var topChrome: some View {
-        HStack(spacing: Tokens.Spacing.s) {
-            Button {
-                dismiss()
-            } label: {
-                Image(systemName: "chevron.left")
-                    .font(Tokens.textStyle(.body, weight: .semibold))
-                    .foregroundStyle(palette.label)
-                    .frame(width: Tokens.minHitTarget, height: Tokens.minHitTarget)
-                    .background(.regularMaterial, in: Circle())
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("返回")
-
-            Spacer(minLength: 0)
-
-            Text(fileURL.lastPathComponent)
-                .font(Tokens.textStyle(.footnote))
-                .foregroundStyle(palette.secondaryLabel)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .padding(.horizontal, Tokens.Spacing.s)
-                .frame(maxWidth: 200)
-        }
-        .padding(.horizontal, Tokens.Spacing.m)
-        .padding(.top, Tokens.Spacing.xs)
+    /// 顶部固定栏：左「返回 + 目录」、中「文件名」、右「搜索 + 书签」。
+    ///
+    /// 项由能力表 + 分区决定（`ReaderToolbar.topItems`），视图只接点击。
+    /// 顶栏常驻后，正文的 `topChromeInset` 也就不用再跟着显隐跳——它本来就是固定量。
+    private var topBar: some View {
+        let items = ReaderToolbar.topItems(
+            .text,
+            engine: .text,
+            state: ReaderToolbarState(isBookmarked: currentBookmarked)
+        )
+        return FRReaderTopBar(
+            title: fileURL.lastPathComponent,
+            items: items,
+            labelColor: palette.label,
+            surfaceColor: palette.surface,
+            onBack: { dismiss() },
+            onTap: handleTopBarTap
+        )
     }
 
-    /// 底部工具条（T5）：项由能力表生成，这里只声明「TXT 支持哪些能力」并接收点击。
+    private func handleTopBarTap(_ kind: ReaderToolbarItem.Kind) {
+        switch kind {
+        case .outline: showOutline = true
+        case .search:
+            // 从工具条进来是空搜索；从长按选句进来走弹层里的那个按钮，自带关键词
+            findSeed = ""
+            showFind = true
+        case .bookmarks: showBookmarks = true
+        case .textSettings, .highlight, .listen, .annotations, .bookmarkToggle: break
+        }
+    }
+
+    /// 底部「其他功能」（2026-12-30）：字号 / 画线 / 朗读——目录、搜索、书签已经在上面的固定栏。
     private var toolbar: some View {
-        let marked = bookmarks.isBookmarked(page: currentPage, for: bookmarkKey)
-        let items = ReaderToolbar.items(
+        let items = ReaderToolbar.bottomItems(
             .text,
             engine: .text,
             state: ReaderToolbarState(
-                isBookmarked: marked,
+                isBookmarked: currentBookmarked,
                 isHighlightActive: highlightMode,
                 isSpeaking: speech.isSpeaking
             )
@@ -373,11 +374,6 @@ public struct TXTReaderView: View {
         ) { kind in
             switch kind {
             case .textSettings: showSettings = true
-            case .outline: showOutline = true
-            case .search:
-                // 从工具条进来是空搜索；从长按选句进来走弹层里的那个按钮，自带关键词
-                findSeed = ""
-                showFind = true
             case .highlight: toggleHighlightMode()
             case .listen:
                 // 朗读与画线互斥：画线模式开着时正文上是热区，朗读高亮会被遮住
@@ -388,12 +384,16 @@ public struct TXTReaderView: View {
                     if highlightMode { toggleHighlightMode() }
                     startSpeech()
                 }
-            case .bookmarks: showBookmarks = true
-            case .annotations, .bookmarkToggle: break
+            // 目录 / 搜索 / 书签走顶部固定栏（`handleTopBarTap`），底部不再重复
+            case .outline, .search, .bookmarks, .annotations, .bookmarkToggle: break
             }
         } trailing: {
             pageIndicator
         }
+    }
+
+    private var currentBookmarked: Bool {
+        bookmarks.isBookmarked(page: currentPage, for: bookmarkKey)
     }
 
     /// 段落热区覆盖层：位置来自 `TextPaginator.paragraphBoxes`，与绘制同一套测量。

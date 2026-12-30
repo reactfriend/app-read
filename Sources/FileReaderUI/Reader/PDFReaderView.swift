@@ -208,13 +208,11 @@ public struct PDFReaderView: View {
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
-        // 顶部只留「返回 / 保存 / 更多」：底部那条已经被字号、目录、搜索、画线、注释、书签占满，
-        // 返回再挤进去每个按钮就只剩 36pt，达不到 44pt 命中区
+        // 顶部固定栏（2026-12-30 布局）：左「返回 + 目录」、中「文件名」、右「搜索 + 书签」。
+        // 不再跟 `showToolbar` 收起：定位类动作要一直在；保存 / 批注列表 / 手写签名
+        // 挪到底部「更多」菜单（用户给的顶部只有搜索与书签两格）。
         .overlay(alignment: .top) {
-            if showToolbar {
-                topChrome(controller: controller, palette: palette)
-                    .transition(.opacity)
-            }
+            topBar(controller: controller, palette: palette)
         }
         // 沉浸阅读：状态栏常收。工具条出现时若状态栏还在，PDF 第一行正文会被
         // 「11:12」那排图标压住（iOS 走查截图实测），所以这里固定隐藏，
@@ -360,13 +358,12 @@ public struct PDFReaderView: View {
         // 批注显隐由 UIKit 侧开关，SwiftUI 靠读一次 revision 重算图标
         let annotationsVisible = controller.isAnnotationDisplayEnabled
         let _ = chromeRevision
-        let marked = bookmarks.isBookmarked(page: currentPageIndex, for: bookmarkKey)
-        // T5：项由能力表生成——PDF 比 TXT 多「显示注释」
-        let items = ReaderToolbar.items(
+        // 2026-12-30：目录 / 搜索 / 书签移到顶部固定栏，底部只留「其他功能」
+        let items = ReaderToolbar.bottomItems(
             .pdf,
             engine: .pdf,
             state: ReaderToolbarState(
-                isBookmarked: marked,
+                isBookmarked: currentBookmarked,
                 isInking: isInking,
                 annotationsVisible: annotationsVisible,
                 isSpeaking: speech.isSpeaking
@@ -380,8 +377,6 @@ public struct PDFReaderView: View {
         ) { kind in
             switch kind {
             case .textSettings: showPanel = true
-            case .outline: showOutline = true
-            case .search: showSearch = true
             case .highlight: toggleInking()
             case .listen:
                 if speech.isSpeaking {
@@ -396,14 +391,59 @@ public struct PDFReaderView: View {
             case .annotations:
                 controller.setAnnotationsHidden(annotationsVisible)
                 chromeRevision += 1
-            case .bookmarks:
-                // 书签按钮打开面板：面板里既能跳、也能加/删当前页，比「点一下就静默加」可发现
-                showBookmarks = true
-            case .bookmarkToggle: break
+            // 目录 / 搜索 / 书签走顶部固定栏（`handleTopBarTap`）
+            case .outline, .search, .bookmarks, .bookmarkToggle: break
             }
+        } leading: {
+            bottomLeading(controller: controller, palette: palette)
         } trailing: {
             pageIndicator(palette: palette)
         }
+    }
+
+    /// 底部左端：「更多」菜单（批注列表 / 手写签名 / 有未保存批注时多一项「保存批注」）。
+    ///
+    /// 这两格原来在顶部右侧（保存 + 更多）。按 2026-12-30 的分区，顶部只剩搜索与书签两格，
+    /// 所以下到底部左端。**保存不做常驻按钮**：底栏 4 个能力项 + 页码已经占满 375pt 宽度，
+    /// 再加一格就挤成 36pt；而且返回时本来就有「未保存」确认，保存不会丢。
+    /// 为了让「有没保存的批注」这件事仍然一眼看见，未保存时图标换成实心 `ellipsis.circle.fill`。
+    @ViewBuilder
+    private func bottomLeading(
+        controller: PDFAnnotationController,
+        palette: Tokens.Palette
+    ) -> some View {
+        Menu {
+            if controller.hasUnsavedChanges {
+                Button {
+                    save(controller)
+                } label: {
+                    Label("保存批注", systemImage: "square.and.arrow.down")
+                }
+            }
+            Button {
+                showAnnotationList = true
+            } label: {
+                Label("批注列表", systemImage: "list.bullet.rectangle")
+            }
+            Button {
+                isInking = false
+                clearSelection()
+                showSignaturePad = true
+            } label: {
+                Label("手写签名", systemImage: "signature")
+            }
+        } label: {
+            Image(systemName: controller.hasUnsavedChanges ? "ellipsis.circle.fill" : "ellipsis.circle")
+                .font(Tokens.textStyle(.body, weight: .semibold))
+                .foregroundStyle(palette.label)
+                .frame(width: Tokens.minHitTarget, height: Tokens.minHitTarget)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel("更多")
+    }
+
+    private var currentBookmarked: Bool {
+        bookmarks.isBookmarked(page: currentPageIndex, for: bookmarkKey)
     }
 
     /// 朗读（T8）：按当前页取字读。PDF 不做自动翻页——翻页要靠 PDFView 的跳页通道，
@@ -467,67 +507,37 @@ public struct PDFReaderView: View {
         }
     }
 
-    /// 顶部：返回（左）+ 保存 / 更多（右）。返回必须在，否则 fullScreenCover 里没有侧滑返回，用户会被困住。
-    private func topChrome(
+    /// 顶部固定栏：左「返回 + 目录」、中「文件名」、右「搜索 + 书签」。
+    /// 返回必须在：fullScreenCover 里没有侧滑返回，别的入口都被藏起来时用户会被困住。
+    private func topBar(
         controller: PDFAnnotationController,
         palette: Tokens.Palette
     ) -> some View {
-        HStack(spacing: Tokens.Spacing.s) {
-            Button {
-                requestExit(controller: controller)
-            } label: {
-                Image(systemName: "chevron.left")
-                    .font(Tokens.textStyle(.body, weight: .semibold))
-                    .foregroundStyle(palette.label)
-                    .frame(width: Tokens.minHitTarget, height: Tokens.minHitTarget)
-                    .background(.regularMaterial, in: Circle())
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("返回")
+        let items = ReaderToolbar.topItems(
+            .pdf,
+            engine: .pdf,
+            state: ReaderToolbarState(
+                isBookmarked: currentBookmarked,
+                isOutlineEnabled: (document?.outlineRoot?.numberOfChildren ?? 0) > 0
+            )
+        )
+        return FRReaderTopBar(
+            title: fileURL.lastPathComponent,
+            items: items,
+            labelColor: palette.label,
+            surfaceColor: palette.surface,
+            onBack: { requestExit(controller: controller) },
+            onTap: handleTopBarTap
+        )
+    }
 
-            Spacer(minLength: 0)
-
-            if controller.hasUnsavedChanges {
-                Button {
-                    save(controller)
-                } label: {
-                    Image(systemName: "square.and.arrow.down")
-                        .font(Tokens.textStyle(.body))
-                        .foregroundStyle(palette.label)
-                        .frame(width: Tokens.minHitTarget, height: Tokens.minHitTarget)
-                        .background(.regularMaterial, in: Circle())
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("保存批注")
-            }
-
-            Menu {
-                Button {
-                    showAnnotationList = true
-                } label: {
-                    Label("批注列表", systemImage: "list.bullet.rectangle")
-                }
-                Button {
-                    isInking = false
-                    clearSelection()
-                    showSignaturePad = true
-                } label: {
-                    Label("手写签名", systemImage: "signature")
-                }
-            } label: {
-                Image(systemName: "ellipsis")
-                    .font(Tokens.textStyle(.body, weight: .semibold))
-                    .foregroundStyle(palette.label)
-                    .frame(width: Tokens.minHitTarget, height: Tokens.minHitTarget)
-                    .background(.regularMaterial, in: Circle())
-                    .contentShape(Circle())
-            }
-            .accessibilityLabel("更多")
+    private func handleTopBarTap(_ kind: ReaderToolbarItem.Kind) {
+        switch kind {
+        case .outline: showOutline = true
+        case .search: showSearch = true
+        case .bookmarks: showBookmarks = true
+        case .textSettings, .highlight, .listen, .annotations, .bookmarkToggle: break
         }
-        .padding(.horizontal, Tokens.Spacing.m)
-        .padding(.top, Tokens.Spacing.xs)
     }
 
     // MARK: - 浮动工具条定位
