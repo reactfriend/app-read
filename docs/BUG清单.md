@@ -538,3 +538,16 @@ CI 证据：`tests` 51329864014 success（macOS `swift test` + Linux 纯逻辑�
 - **仍然保留**：长按 0.45s → 浮层「画线这一段」（`HighlightStore` 未动）、PDF 手写签绘那一格（PDF 无文本选择替代路径）。
 - 「剩余阅读时间」：用户明确不要（已有已读百分比），从未实现。
 - 本地验证：`scripts/parse-check.ps1` 全部解析通过（Sources 95 / PureTests 31 / CoreTests 6 / EPUB 6 / UITests 1）；`scripts/test-pure.ps1` `Test run with 171 tests passed`。iOS 编译门、模拟器点击走查与像素回归由 CI 给结论（见 `docs/技术选型与竞品对照.md` §12.5）。
+
+### 收尾：CI 两处门禁全绿（2026-12-31）
+
+- **走查第 15 步那条失败的真因**：上一轮布局改造给 PDF 顶栏写了
+  `isOutlineEnabled: (outlineRoot?.numberOfChildren ?? 0) > 0`，示例 PDF 只有一页、没有 `/Outlines`，
+  「目录」被永久置灰，点了没反应，面板自然开不出来（截图 `03c` 里那个灰图标）。
+  `PDFOutlinePanel` 本来就有「这份 PDF 没有目录，按页码跳转」的退路，能力被一个灰图标藏掉了。
+  现在 PDF、EPUB 的「目录」都不再按有没有大纲置灰，空的时候由面板自己给空态说明（`b56e94f`）。
+- **像素门禁那 1.460% / 1.319%**：不是回归，是顶栏固定改造 + 撤掉「画线」格之后布局真变了，
+  旧基准（`7321d3b` / `52452643017`）已经不适用。基准按「确认一次、之后锁住」重拍（`4406882`）。
+- **结果（commit `4406882`）**：`ios-simulator` run `52892719264` 全绿——
+  第 15 步点击走查 success、第 17 步像素回归 `02 ok 0.000%` / `03h ok 0.000%`；
+  `tests` run `52892719306`（attempt 2，首轮 macOS job 是排队超时被 cancel 的）两个 job 全 success。
