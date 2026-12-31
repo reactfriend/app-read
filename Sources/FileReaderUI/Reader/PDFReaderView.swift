@@ -513,13 +513,14 @@ public struct PDFReaderView: View {
         controller: PDFAnnotationController,
         palette: Tokens.Palette
     ) -> some View {
+        // 目录**永不置灰**：`PDFOutlinePanel` 在没有 `/Outlines` 时退化成页码列表
+        //（「这份 PDF 没有目录，按页码跳转」），点了永远有东西看。
+        // 2026-12-31 走查实测发现：按 `outlineRoot.numberOfChildren > 0` 置灰会把这份能力
+        // 藏掉——示例 PDF 只有一页、没有大纲，界面上只剩一个点不动的灰图标。
         let items = ReaderToolbar.topItems(
             .pdf,
             engine: .pdf,
-            state: ReaderToolbarState(
-                isBookmarked: currentBookmarked,
-                isOutlineEnabled: (document?.outlineRoot?.numberOfChildren ?? 0) > 0
-            )
+            state: ReaderToolbarState(isBookmarked: currentBookmarked)
         )
         return FRReaderTopBar(
             title: fileURL.lastPathComponent,

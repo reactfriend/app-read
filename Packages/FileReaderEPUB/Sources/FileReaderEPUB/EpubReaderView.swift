@@ -179,7 +179,7 @@ public struct EpubReaderView: View {
             engine: .epub,
             state: ReaderToolbarState(
                 isBookmarked: model.isCurrentBookmarked,
-                isOutlineEnabled: !model.toc.isEmpty,
+                // 目录永不置灰：`tocSheet` 在没有 nav 时给「没有目录」的空态说明（同 PDF 的页码退路）
                 isBookmarksEnabled: !model.bookmarks.isEmpty
             )
         )
@@ -289,9 +289,7 @@ public struct EpubReaderView: View {
                     .epub,
                     engine: .epub,
                     state: ReaderToolbarState(
-                        isBookmarked: model.isCurrentBookmarked,
-                        isOutlineEnabled: !model.toc.isEmpty,
-                        isBookmarksEnabled: !model.bookmarks.isEmpty
+                        isBookmarked: model.isCurrentBookmarked
                     )
                 ),
                 labelColor: Tokens.UI.label,
