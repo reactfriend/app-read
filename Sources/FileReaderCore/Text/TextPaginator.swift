@@ -74,25 +74,11 @@ public enum TextPaginator {
         return TXTPageMath.ranges(pageLengths: lengths)
     }
 
-    /// 本页每一段的热区（按从上到下排序）。
-    ///
-    /// - Parameters:
-    ///   - paragraphs: 整篇的段落范围（`TextParagraphs.ranges(in:)`），序号即数组下标。
-    ///   - pageRange: 本页字符范围。
-    ///   - pageSize: 与分页时同一个单页尺寸。
-    public static func paragraphBoxes(
-        attributed: NSAttributedString,
-        paragraphs: [NSRange],
-        pageRange: NSRange,
-        pageSize: CGSize
-    ) -> [ParagraphBox] {
-        boxes(for: paragraphs, attributed: attributed, pageRange: pageRange, pageSize: pageSize)
-    }
-
     /// 任意字符范围 → 本页矩形（朗读高亮 T8 用它圈「正在读的那一句」）。
     ///
-    /// 与 `paragraphBoxes` 完全同一条测量路径，只是范围不再是整段：
     /// 一句可能跨两三行，取行的并集就是一个能罩住整句的矩形。
+    /// （原先还有 `paragraphBoxes(整段)`：它只为「画线模式点段落」服务，模式本身已于
+    ///  2026-12-31 撤掉，改走长按选中，所以那段入口连同它的用例一起删了。）
     public static func boxes(
         for ranges: [NSRange],
         attributed: NSAttributedString,

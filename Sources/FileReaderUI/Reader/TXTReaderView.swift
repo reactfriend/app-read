@@ -68,19 +68,9 @@ public struct TXTReaderView: View {
     /// 读完这一页自动翻页接着读（用户手动点「朗读本页」时打开，停止后不再翻）
     @State private var autoContinueSpeech = false
 
-    /// 整篇的段落范围：画线按段落点，序号用段落序号
-    @State private var paragraphs: [NSRange] = []
-    /// 本页每段的热区（UIKit 坐标，与正文绘制同一套测量）
-    @State private var paragraphBoxes: [ParagraphBox] = []
-    /// 画线模式：开着时正文上叠透明按钮，点哪段画哪段
-    @State private var highlightMode = false
-
     /// 长按选中的那一句（U2）。有值时弹动作面板，取消后清空。
     @State private var selection: SelectedSentence?
     @State private var showSelectionActions = false
-    /// T7：选中的那句 + 面板开关。面板整页打开，关掉即清空选中
-    @State private var aiSelection: SelectedSentence?
-    @State private var showAIAsk = false
     /// 长按松手的那一下常被系统再当成一次点按（翻页 / 收工具条）：
     /// 用一个时间戳在 0.6s 内吞掉紧随其后的 tap，避免「刚选中就翻页」。
     @State private var selectionGuard = Date.distantPast
@@ -130,26 +120,9 @@ public struct TXTReaderView: View {
                 showFind = true
                 selection = nil
             }
-            // T7：默认关（`isReady` 为假）时这一项根本不存在——关闭状态下没有任何出网入口
-            if settingsStore.aiConfig.isReady {
-                Button("问 AI") {
-                    aiSelection = item
-                    showAIAsk = true
-                    selection = nil
-                }
-            }
             Button("取消", role: .cancel) { selection = nil }
         } message: { item in
             Text(item.text)
-        }
-        .fullScreenCover(isPresented: $showAIAsk, onDismiss: { aiSelection = nil }) {
-            if let aiSelection {
-                AIAskView(
-                    fileName: fileURL.lastPathComponent,
-                    selection: aiSelection.text,
-                    config: settingsStore.aiConfig
-                )
-            }
         }
         .task { load() }
         .onDisappear {
@@ -216,16 +189,8 @@ public struct TXTReaderView: View {
                         )
                 }
 
-                if attributed != nil, highlightMode, paragraphBoxes.isEmpty == false {
-                    highlightOverlay(pageSize: pageSize)
-                        .padding(.horizontal, (settings?.margin.horizontalInset).map { CGFloat($0) } ?? 20)
-                        .padding(.top, Tokens.Spacing.xl + TXTTextStyle.topChromeInset)
-                        .padding(.bottom, Tokens.Spacing.xl + TXTTextStyle.bottomChromeInset)
-                        .transition(.opacity)
-                }
-
                 // 朗读高亮（T8）：只标「正在读的这句」，不盖住正文。
-                // 放在热区覆盖层下面一层，画线模式开着时仍以画线热区为准。
+                // 放在最上层的一层透明覆盖之下：`allowsHitTesting(false)` 保证它不吃点按。
                 if attributed != nil, let speechBox {
                     speechHighlight(speechBox)
                         .padding(.horizontal, (settings?.margin.horizontalInset).map { CGFloat($0) } ?? 20)
@@ -356,14 +321,16 @@ public struct TXTReaderView: View {
         }
     }
 
-    /// 底部「其他功能」（2026-12-30）：字号 / 画线 / 朗读——目录、搜索、书签已经在上面的固定栏。
+    /// 底部「其他功能」（2026-12-30）：字号 / 朗读——目录、搜索、书签已经在顶部固定栏。
+    ///
+    /// 「画线」不再占格：2026-12-31 起画线统一走「长按选中 → 画线这一段」，
+    /// 不再需要先进入一个模式（U1 收口）。
     private var toolbar: some View {
         let items = ReaderToolbar.bottomItems(
             .text,
             engine: .text,
             state: ReaderToolbarState(
                 isBookmarked: currentBookmarked,
-                isHighlightActive: highlightMode,
                 isSpeaking: speech.isSpeaking
             )
         )
@@ -374,18 +341,15 @@ public struct TXTReaderView: View {
         ) { kind in
             switch kind {
             case .textSettings: showSettings = true
-            case .highlight: toggleHighlightMode()
             case .listen:
-                // 朗读与画线互斥：画线模式开着时正文上是热区，朗读高亮会被遮住
                 if speech.isSpeaking {
                     stopSpeech()
                     notice = "已停止朗读"
                 } else {
-                    if highlightMode { toggleHighlightMode() }
                     startSpeech()
                 }
             // 目录 / 搜索 / 书签走顶部固定栏（`handleTopBarTap`），底部不再重复
-            case .outline, .search, .bookmarks, .annotations, .bookmarkToggle: break
+            case .outline, .search, .bookmarks, .annotations, .bookmarkToggle, .highlight: break
             }
         } trailing: {
             pageIndicator
@@ -394,56 +358,6 @@ public struct TXTReaderView: View {
 
     private var currentBookmarked: Bool {
         bookmarks.isBookmarked(page: currentPage, for: bookmarkKey)
-    }
-
-    /// 段落热区覆盖层：位置来自 `TextPaginator.paragraphBoxes`，与绘制同一套测量。
-    ///
-    /// 命中高度不足一段时补到 44pt（人体工学下限），上下居中——补出来的部分
-    /// 可能压到相邻段的边，所以按段落顺序叠，后画的在上，点到的仍是最近的那段。
-    private func highlightOverlay(pageSize: CGSize) -> some View {
-        ZStack(alignment: .topLeading) {
-            // 兜底层：一是吃掉落在段间空隙上的点按（画线模式下误触不该翻页），
-            // 二是万一某个热区的填充没吃到点击（Color.clear / 纯描边都只有边线可点），
-            // 这里按几何位置自己找一次段落——两条路都通向同一次 toggleHighlight。
-            Color.white.opacity(0.001)
-                .contentShape(Rectangle())
-                .gesture(
-                    SpatialTapGesture(coordinateSpace: .local)
-                        .onEnded { value in
-                            if let box = paragraphBox(at: value.location) {
-                                toggleHighlight(box)
-                            } else {
-                                notice = "轻点某一段即可画线"
-                            }
-                        }
-                )
-
-            ForEach(paragraphBoxes, id: \.index) { box in
-                let height = max(box.rect.height, Tokens.minHitTarget)
-                Button {
-                    toggleHighlight(box)
-                } label: {
-                    // 只描虚线、不填可见底色：填淡色会让「还没画线的段落」看起来像已经画过了。
-                    // 底下仍要一层真的画出来的实色（alpha 0.02 → 5/255，肉眼看不出），
-                    // 否则整块矩形不吃点击，只有那 1pt 边线能点中。
-                    ZStack {
-                        Color.accentColor.opacity(0.02)
-                        RoundedRectangle(cornerRadius: 6)
-                            .strokeBorder(
-                                Color.accentColor.opacity(0.35),
-                                style: StrokeStyle(lineWidth: 1, dash: [4, 4])
-                            )
-                    }
-                }
-                .buttonStyle(.plain)
-                .frame(width: max(box.rect.width, 1), height: height)
-                .contentShape(Rectangle())
-                .offset(x: box.rect.minX, y: box.rect.midY - height / 2)
-                .accessibilityLabel("第 \(box.index + 1) 段")
-                .accessibilityHint("轻点画线，已画线时轻点取消")
-            }
-        }
-        .frame(width: pageSize.width, height: pageSize.height, alignment: .topLeading)
     }
 
     /// 页码胶囊放在工具条右端：翻页是阅读里最高频的动作，得留在拇指区。
@@ -550,8 +464,6 @@ public struct TXTReaderView: View {
         guard pageRanges.indices.contains(page) else { return }
         currentPage = page
         recordProgress()
-        // 画线模式下换页：热区必须跟着换，否则点到的还是上一页的段落
-        if highlightMode { refreshParagraphBoxes() }
         // 真的翻过去了才把工具条露出来：用户刚手动跳页，需要看到页码与书签状态
         if announce { showToolbar = true }
     }
@@ -570,55 +482,6 @@ public struct TXTReaderView: View {
         let now = bookmarks.toggle(page: currentPage, for: bookmarkKey)
         showToolbar = true
         notice = now ? "已加书签：第 \(currentPage + 1) 页" : "已移除书签：第 \(currentPage + 1) 页"
-    }
-
-    /// 进 / 出画线模式。进入时现算一遍热区：续读进来的页面此前没算过。
-    private func toggleHighlightMode() {
-        highlightMode.toggle()
-        showToolbar = true
-        if highlightMode {
-            refreshParagraphBoxes()
-            notice = paragraphBoxes.isEmpty ? "这一页还没有可画线的正文" : "轻点某一段即可画线，已画过的段落再点取消"
-        }
-    }
-
-    private func toggleHighlight(_ box: ParagraphBox) {
-        let active = highlights.toggle(box.range, for: bookmarkKey)
-        notice = active ? "已画线：第 \(box.index + 1) 段" : "已取消画线：第 \(box.index + 1) 段"
-        // 底色是富文本属性：改了就要重新造富文本并重画（页尺寸不变，页码不动）
-        repaginate(pageSize: lastPageSize)
-    }
-
-    /// 按点位置找热区：按 44pt 补高、上下居中，与绘制完全同一套矩形；
-    /// 补高后会互相压边，所以倒序取（后画的在上，点到的算后画那段）。
-    private func paragraphBox(at point: CGPoint) -> ParagraphBox? {
-        for box in paragraphBoxes.reversed() {
-            let height = max(box.rect.height, Tokens.minHitTarget)
-            let rect = CGRect(
-                x: box.rect.minX,
-                y: box.rect.midY - height / 2,
-                width: max(box.rect.width, 1),
-                height: height
-            )
-            if rect.contains(point) { return box }
-        }
-        return nil
-    }
-
-    /// 重算本页段落热区。画线模式下翻页也要跟着来一次，否则热区还停在上页。
-    private func refreshParagraphBoxes() {
-        guard let attributed, paragraphs.isEmpty == false,
-              lastPageSize.width > 1, lastPageSize.height > 1,
-              currentRange.length > 0 else {
-            paragraphBoxes = []
-            return
-        }
-        paragraphBoxes = TextPaginator.paragraphBoxes(
-            attributed: attributed,
-            paragraphs: paragraphs,
-            pageRange: currentRange,
-            pageSize: lastPageSize
-        )
     }
 
     /// 朗读高亮：淡黄底 + 细描边，透明到不压住字。
@@ -796,7 +659,6 @@ public struct TXTReaderView: View {
             }
         }
 
-        let paragraphRanges = TextParagraphs.ranges(in: text)
         let clamped: Int
         if let carriedOffset {
             clamped = TXTPageMath.pageIndex(forLocation: carriedOffset, in: ranges)
@@ -809,18 +671,6 @@ public struct TXTReaderView: View {
         self.pageRanges = ranges
         self.currentPage = clamped
         self.pendingOffset = nil
-        self.paragraphs = paragraphRanges
-        // 分页变了，段落热区也必须重算：页边界一动，上一页的矩形就对不上了。
-        // 这里直接用本次算出来的局部值，不回头读 @State（同一次调用里刚赋值就再读，
-        // 拿到的是哪一版取决于 SwiftUI 的更新时点，没必要赌）。
-        self.paragraphBoxes = highlightMode
-            ? TextPaginator.paragraphBoxes(
-                attributed: attributed,
-                paragraphs: paragraphRanges,
-                pageRange: visiblePage,
-                pageSize: pageSize
-            )
-            : []
 
         // 锚点先写：改字号 / 换设备后都能回到这一句（T1）
         let progression: Double? = ranges.count > 0

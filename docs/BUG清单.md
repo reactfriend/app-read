@@ -382,8 +382,8 @@ CI 证据：`tests` 51329864014 success（macOS `swift test` + Linux 纯逻辑�
 | ② 设置三列下钻 | 回收站 / 文本设置 / 关于，`NavigationLink` + `SettingsEntryRow` | `05-设置.png` |
 | ③ PDF 整屏 + 点页面切换工具条 | `statusBarHidden(true)`、上下对称 inset 让短页居中、`if showToolbar` 按需插入上下工具条 | `03-阅读器.png`；`ui-tap.log` geometry `inset top/bottom=152.56`、`offset=-152.67`、`docFrame.y≈0` |
 | ④ 所有阅读页点击切换工具条 | PDF 同上；EPUB 走中间 44% 透明竖带 | PDF 由走查覆盖；EPUB 由编译门 + 代码路径确认（未点验） |
-| ⑤ 工具栏六项 | AA / 目录 / 搜索 / 画线 / 显示注释 / 书签（PDF） | `03-阅读器.png` + 走查逐项点按 |
-| ⑤-补 TXT 目录 / 画线 | `TXTOutlinePanel`（按页列目录，行 label「目录第 N 页」）；`HighlightStore`（字符区间旁挂 JSON）+ `TextPaginator.paragraphBoxes`（段落热区）+ 工具条「画线」开关 | 纯层 11 例 + 走查 03k/03l/03m（本页见「修复状态（2026-12-25）」） |
+| ⑤ 工具栏 | AA / 目录 / 搜索 / 显示注释 / 书签（PDF）；TXT：字号 / 目录 / 搜索 / 朗读 / 书签 | `03-阅读器.png` + 走查逐项点按（**2026-12-31 起 TXT 无「画线」格**，见 ⑤-补） |
+| ⑤-补 TXT 目录 / 画线 | `TXTOutlinePanel`（按页列目录，行 label「目录第 N 页」）；`HighlightStore`（字符区间旁挂 JSON）+ 长按选中浮层「画线这一段」 | 纯层 11 例 + 走查 03k/03l/03m（原「开模式点段落」已于 2026-12-31 撤掉，热区与 `TextPaginator.paragraphBoxes` 一起删） |
 | ⑥ 文件库居中弹窗（新增文件夹 / 新增文件 / 导入） | `FRCenterDialog` + 三个入口；`LibraryStore.createFile` 补 `.txt` | 走查建「走查笔记.txt」并通过 |
 | ⑦ 文件行右滑删除 | `swipeActions(edge: .trailing, allowsFullSwipe: true)` | 走查包含删除/恢复链路 |
 | ⑧ 日期 `yyyy-mm-dd` | `DisplayFormat.date/dateTime` | `02-文件列表.png`（2026-12-23） |
@@ -397,8 +397,7 @@ CI 证据：`tests` 51329864014 success（macOS `swift test` + Linux 纯逻辑�
 - 「整页装得下仍贴顶」的观感问题一并改掉：默认是上下等量灰边、页面居中，放大后 `contentInset` 归零。
 
 ### 仍未做（明确列出，不当已完成）
-
-- EPUB 工具条已补 **搜索**（`publication.search` 全文检索，去抖 300ms、最多 100 条带上下文）与 **书签**（`EpubBookmarkStore` 旁挂 JSON 存 Locator，同一位置二次点击取消，单本 200 上限，改名/移动跟随搬键）；**画线高亮**与**显示注释**仍未接——`显示注释` 按用户口径本就只给 PDF；画线要读 Readium 的 decoration + 文本选择桥接，单独排期，不做假按钮。**TXT 的画线已接**（见下节），EPUB 仍待排期。
+- EPUB 工具条已补 **搜索**（`publication.search` 全文检索，去抖 300ms、最多 100 条带上下文）与 **书签**（`EpubBookmarkStore` 旁挂 JSON 存 Locator，同一位置二次点击取消，单本 200 上限，改名/移动跟随搬键）；**画线高亮**与**显示注释**仍未接——`显示注释` 按用户口径本就只给 PDF；画线要读 Readium 的 decoration + 文本选择桥接，单独排期，不做假按钮。**TXT 的画线走长按选中**（原「画线模式」已撤，见下节）。**T7「问 AI」已按用户决定整功能下线**（2026-12-31）：代码、设置入口、隐私清单条目全部删除，App 回到零出网。
 - `06-回收站.png` 这张截图走的是 DEBUG 启动参数（`-frRecycleBin`）弹出的 sheet 路线；用户真实路径是设置页下钻，由 XCUITest 验证，截图不能代表路径形态。
 
 ---
@@ -529,3 +528,13 @@ CI 证据：`tests` 51329864014 success（macOS `swift test` + Linux 纯逻辑�
 | **job 总计** | **17.5 min** | **约 9.4 min** |
 
 缓存没命中（首次 / 缓存被淘汰 / 换了 Xcode）时仍是一次全量编，约 12–13 min。
+
+---
+
+## 修复状态（2026-12-31，T7 下线 + TXT「画线」格撤掉）
+
+- **T7「选中即问 AI」整功能下线**（用户决定「此功能干掉」，也不再扩到 PDF / EPUB）：删 `FileReaderCore/AI/AIAssistant.swift`、`FileReaderPure/AI/{AIAnswerParser,AIAskPrompt,AIAssistantConfig}.swift`、`FileReaderUI/Reader/AIAskView.swift`、`FileReaderUI/Settings/AIAssistantView.swift`、`Tests/FileReaderPureTests/AIAssistantTests.swift`；`SettingsStore` 去掉 `aiConfig / aiKey / updateAI`；`SettingsView` 去掉「问 AI」入口与关于页里那段隐私例外；`PrivacyInfo.xcprivacy` 的 `NSPrivacyCollectedDataTypeOtherUserContent` 整块删除（`NSPrivacyAccessedAPITypes` 三段不动）。App 回到零出网。
+- **TXT「画线」格撤掉（U1 收口）**：`.text` 能力表改为 `[.textSettings, .outline, .search, .listen, .bookmarks]`；`ReaderToolbarState.isHighlightActive` 及其 UI 分支删除；正文上那层热区（`highlightOverlay` / `paragraphBoxes` / `SpatialTapGesture` 坐标兜底）与 `toggleHighlightMode / toggleHighlight / paragraphBox(at:) / refreshParagraphBoxes` 一并删；`TextPaginator.paragraphBoxes` 删除，Core 两例改测仍在用的 `boxes(for:)`。
+- **仍然保留**：长按 0.45s → 浮层「画线这一段」（`HighlightStore` 未动）、PDF 手写签绘那一格（PDF 无文本选择替代路径）。
+- 「剩余阅读时间」：用户明确不要（已有已读百分比），从未实现。
+- 本地验证：`scripts/parse-check.ps1` 全部解析通过（Sources 95 / PureTests 31 / CoreTests 6 / EPUB 6 / UITests 1）；`scripts/test-pure.ps1` `Test run with 171 tests passed`。iOS 编译门、模拟器点击走查与像素回归由 CI 给结论（见 `docs/技术选型与竞品对照.md` §12.5）。

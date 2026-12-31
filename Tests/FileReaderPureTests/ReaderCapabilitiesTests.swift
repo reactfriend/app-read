@@ -14,8 +14,9 @@ struct ReaderCapabilitiesTests {
     }
 
     @Test func textToolbarMatchesSpec() {
+        // 2026-12-31：TXT 的「画线」撤出工具条，改走长按选中 → 画线这一段
         #expect(kinds(.standard(for: .text), engine: .text)
-            == [.textSettings, .outline, .search, .highlight, .listen, .bookmarks])
+            == [.textSettings, .outline, .search, .listen, .bookmarks])
     }
 
     @Test func pdfToolbarAddsAnnotationsOnly() {
@@ -64,14 +65,10 @@ struct ReaderCapabilitiesTests {
         #expect(item.title == "书签列表")
     }
 
-    @Test func highlightReflectsModePerEngine() {
-        let textOn = ReaderToolbar.item(
-            kind: .highlight,
-            engine: .text,
-            state: ReaderToolbarState(isHighlightActive: true)
-        )
-        #expect(textOn.isEmphasized)
-        #expect(textOn.title.contains("已开启"))
+    @Test func highlightToggleOnlyRemainsForPDFInking() {
+        // TXT 不再有「画线」格：入口在长按选中后的浮层里
+        let textItems = kinds(.standard(for: .text), engine: .text)
+        #expect(!textItems.contains(.highlight))
 
         let pdfInking = ReaderToolbar.item(
             kind: .highlight,

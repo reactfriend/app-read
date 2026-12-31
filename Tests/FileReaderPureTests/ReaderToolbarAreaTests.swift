@@ -81,7 +81,7 @@ final class ReaderToolbarAreaTests: XCTestCase {
         let text = ReaderToolbar.topItems(.text, engine: .text, state: ReaderToolbarState())
         XCTAssertEqual(text.map(\.kind), [.outline, .search, .bookmarks])
         let textBottom = ReaderToolbar.bottomItems(.text, engine: .text, state: ReaderToolbarState())
-        XCTAssertEqual(textBottom.map(\.kind), [.textSettings, .highlight, .listen])
+        XCTAssertEqual(textBottom.map(\.kind), [.textSettings, .listen])
 
         let pdf = ReaderToolbar.topItems(.pdf, engine: .pdf, state: ReaderToolbarState())
         XCTAssertEqual(pdf.map(\.kind), [.outline, .search, .bookmarks])

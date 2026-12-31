@@ -62,23 +62,23 @@ final class TextPaginatorTests: XCTestCase {
         XCTAssertEqual(ranges, [NSRange(location: 0, length: text.utf16.count)])
     }
 
-    // MARK: - 段落热区（「画线」按段落点）
+    // MARK: - 单页矩形测量（朗读高亮 T8 圈句用它）
 
-    func testParagraphBoxesCoverVisibleParagraphsInsidePage() {
+    func testBoxesCoverVisibleParagraphsInsidePage() {
         let text = (1...6).map { "第 \($0) 段：用来验证段落热区的示例正文。" }.joined(separator: "\n")
         let styled = attributed(text)
         let pageSize = CGSize(width: 280, height: 300)
         let page = NSRange(location: 0, length: styled.length)
         let paragraphs = TextParagraphs.ranges(in: text)
 
-        let boxes = TextPaginator.paragraphBoxes(
+        let boxes = TextPaginator.boxes(
+            for: paragraphs,
             attributed: styled,
-            paragraphs: paragraphs,
             pageRange: page,
             pageSize: pageSize
         )
 
-        XCTAssertFalse(boxes.isEmpty, "整页正文却没有量出任何段落热区")
+        XCTAssertFalse(boxes.isEmpty, "整页正文却没有量出任何矩形")
         for box in boxes {
             XCTAssertGreaterThan(box.rect.height, 0)
             XCTAssertGreaterThan(box.rect.width, 0)
@@ -89,10 +89,10 @@ final class TextPaginatorTests: XCTestCase {
         }
         // 从上到下排列，界面上叠按钮时顺序才对
         XCTAssertEqual(boxes.map(\.rect.minY), boxes.map(\.rect.minY).sorted())
-        XCTAssertEqual(Set(boxes.map(\.index)).count, boxes.count, "同一段出了两个热区")
+        XCTAssertEqual(Set(boxes.map(\.index)).count, boxes.count, "同一段出了两个矩形")
     }
 
-    func testParagraphBoxesIgnoreParagraphsOutsidePage() {
+    func testBoxesIgnoreParagraphsOutsidePage() {
         let first = String(repeating: "铺满第一页的正文。\n", count: 40)
         let second = "这一句在第二页"
         let text = first + second
@@ -102,9 +102,9 @@ final class TextPaginatorTests: XCTestCase {
         let paragraphs = TextParagraphs.ranges(in: text)
         let secondPage = pages.count > 1 ? pages[1] : pages[0]
 
-        let boxes = TextPaginator.paragraphBoxes(
+        let boxes = TextPaginator.boxes(
+            for: paragraphs,
             attributed: styled,
-            paragraphs: paragraphs,
             pageRange: secondPage,
             pageSize: pageSize
         )
@@ -114,7 +114,7 @@ final class TextPaginatorTests: XCTestCase {
             XCTAssertGreaterThan(
                 NSIntersectionRange(box.range, secondPage).length,
                 0,
-                "第 2 页的热区里混进了别页的段落"
+                "第 2 页的矩形里混进了别页的段落"
             )
         }
     }

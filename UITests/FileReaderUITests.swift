@@ -226,8 +226,6 @@ final class FileReaderUITests: XCTestCase {
             "长按正文没有弹出选句动作（画线这一段 / 复制 / 在书内搜索）\n\(app.debugDescription)"
         )
         shot(app, "03l2-长按选句")
-        // T7 的默认关必须能从界面上验：没开过开关时，选句面板里不该有「问 AI」这一项
-        XCTAssertFalse(app.buttons["问 AI"].exists, "默认关闭时选中面板不该出现「问 AI」")
         app.buttons["取消"].firstMatch.tap()
         sleep(1)
 
@@ -265,7 +263,7 @@ final class FileReaderUITests: XCTestCase {
         sleep(1)
 
         // 2d. 目录（需求：工具条含「目录」）：整页列表，点一行跳过去
-        let outlineButton = app.buttons["目录"].firstMatch
+        // 目录在顶部固定栏，前面已经取过 `outlineButton`
         XCTAssertTrue(waitHittable(outlineButton), "TXT 工具条没有「目录」\n\(app.debugDescription)")
         outlineButton.tap()
         XCTAssertTrue(
@@ -283,33 +281,36 @@ final class FileReaderUITests: XCTestCase {
             "目录点第 2 页没有跳过去\n\(app.debugDescription)"
         )
 
-        // 2e. 画线（需求：工具条含「画线」）：开模式 → 点一段 → 提示已画线 → 再点取消
-        let highlightToggle = app.buttons["画线"].firstMatch
-        XCTAssertTrue(waitHittable(highlightToggle), "TXT 工具条没有「画线」\n\(app.debugDescription)")
-        highlightToggle.tap()
-        // 现在停在第 2 页，这里只要求「本页有段落热区」，不假定是哪一段
-        let paragraph = app.buttons
-            .matching(NSPredicate(format: "label MATCHES %@", "第 [0-9]+ 段"))
-            .firstMatch
-        XCTAssertTrue(waitHittable(paragraph), "画线模式没有出现段落热区\n\(app.debugDescription)")
-        shot(app, "03l-画线模式")
-        // U2 落点精度：点第 N 段，提示里必须也是第 N 段（不是「附近某段」）
-        let tappedNumber = paragraph.label.filter(\.isNumber)
-        XCTAssertFalse(tappedNumber.isEmpty, "段落热区的无障碍标签里没有段号：\(paragraph.label)")
-        paragraph.tap()
+        // 2e. 画线（需求：能画线）：2026-12-31 起只有一条路——长按选中 → 「画线这一段」，
+        // 工具条上不再有「画线」模式格（U1 收口）。这里走完画上 / 再画取消一整轮。
+        let canvas = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45))
+        canvas.press(forDuration: 0.8)
+        let drawAction = app.buttons["画线这一段"].firstMatch
         XCTAssertTrue(
-            elementBeginning(with: "已画线：第 \(tappedNumber) 段", in: app).waitForExistence(timeout: 5),
-            "点第 \(tappedNumber) 段后提示不是同一段（落点偏了）\n\(app.debugDescription)"
+            drawAction.waitForExistence(timeout: 5),
+            "长按没有弹出「画线这一段」\n\(app.debugDescription)"
+        )
+        XCTAssertFalse(
+            app.buttons["画线"].firstMatch.exists,
+            "工具条上不该再有「画线」模式格（已改为长按选中后画线）\n\(app.debugDescription)"
+        )
+        shot(app, "03l-长按选句待画线")
+        drawAction.tap()
+        XCTAssertTrue(
+            elementBeginning(with: "已画线：这一句所在的段落", in: app).waitForExistence(timeout: 5),
+            "点「画线这一段」没有画上\n\(app.debugDescription)"
         )
         shot(app, "03m-画线已画")
-        paragraph.tap()
+
+        // 同一处再走一遍：同一段应当被取消
+        canvas.press(forDuration: 0.8)
+        let undoAction = app.buttons["画线这一段"].firstMatch
+        XCTAssertTrue(undoAction.waitForExistence(timeout: 5), "第二次长按没有弹出「画线这一段」")
+        undoAction.tap()
         XCTAssertTrue(
-            elementBeginning(with: "已取消画线：第 \(tappedNumber) 段", in: app).waitForExistence(timeout: 5),
-            "再点第 \(tappedNumber) 段没有取消画线\n\(app.debugDescription)"
+            elementBeginning(with: "已取消这一段画线", in: app).waitForExistence(timeout: 5),
+            "同一段再画一次没有取消\n\(app.debugDescription)"
         )
-        // 关掉画线模式，后面的走查回到普通翻页
-        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "画线（已开启")).firstMatch.tap()
-        sleep(1)
 
         app.buttons["返回"].firstMatch.tap()
         sleep(1)
@@ -367,19 +368,11 @@ final class FileReaderUITests: XCTestCase {
         // 回设置根页：导航返回按钮的文字是上一页标题
         app.navigationBars.buttons.element(boundBy: 0).tap()
 
-        // 5b. 问 AI（T7）：开关必须默认关，且页面里没有任何「已开启」的状态
-        let aiEntry = buttonBeginning(with: "问 AI", in: app)
-        XCTAssertTrue(scrollToHittable(aiEntry, in: app), "设置页没找到「问 AI」入口")
-        aiEntry.tap()
-        let aiToggle = app.switches["ai.enableToggle"].firstMatch
-        XCTAssertTrue(aiToggle.waitForExistence(timeout: 6), "问 AI 页没找到开关")
-        XCTAssertEqual(aiToggle.value as? String, "0", "问 AI 开关默认必须是关")
-        XCTAssertTrue(
-            app.staticTexts["「问 AI」已关闭"].firstMatch.exists,
-            "关闭状态下没显示「「问 AI」已关闭」\n\(app.debugDescription)"
+        // 5b. 问 AI 已按用户决定下线（2026-12-31）：设置页不该再有这个入口
+        XCTAssertFalse(
+            buttonBeginning(with: "问 AI", in: app).exists,
+            "「问 AI」已下线，设置页不该还有入口\n\(app.debugDescription)"
         )
-        shot(app, "05b-问AI默认关闭")
-        app.navigationBars.buttons.element(boundBy: 0).tap()
 
         // 6. 回收站：批量选择 → 恢复（需求第 10 条：复选框 + 批量恢复/删除）
         let trashEntry = buttonBeginning(with: "回收站", in: app)

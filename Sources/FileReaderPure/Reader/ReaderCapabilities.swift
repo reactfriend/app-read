@@ -18,7 +18,8 @@ public struct ReaderCapabilities: OptionSet, Hashable, Sendable {
     public static let outline = ReaderCapabilities(rawValue: 1 << 1)
     /// 全文搜索。
     public static let search = ReaderCapabilities(rawValue: 1 << 2)
-    /// 画线（TXT 按段落、PDF 手写）。
+    /// 画线：PDF 手写（TXT 的画线已改走「长按选中 → 画线这一段」，不再占工具条格，
+    /// 见 2026-12-31 U1 收口）。
     public static let highlight = ReaderCapabilities(rawValue: 1 << 3)
     /// PDF 注释显隐。
     public static let annotations = ReaderCapabilities(rawValue: 1 << 4)
@@ -29,8 +30,8 @@ public struct ReaderCapabilities: OptionSet, Hashable, Sendable {
     /// 朗读（T8 / U6）。入口放工具条内，不做悬浮球（避免遮挡正文）。
     public static let listen = ReaderCapabilities(rawValue: 1 << 7)
 
-    /// TXT：字号 / 目录 / 搜索 / 画线 / 朗读 / 书签。
-    public static let text: ReaderCapabilities = [.textSettings, .outline, .search, .highlight, .listen, .bookmarks]
+    /// TXT：字号 / 目录 / 搜索 / 朗读 / 书签（画线在选中浮层里，不占格）。
+    public static let text: ReaderCapabilities = [.textSettings, .outline, .search, .listen, .bookmarks]
     /// PDF：在 TXT 基础上多「显示注释」。
     public static let pdf: ReaderCapabilities = [.textSettings, .outline, .search, .highlight, .listen, .annotations, .bookmarks]
     /// EPUB：没有自绘画线，多一个「一按即加书签」（流式定位没有页码可画）。
@@ -84,8 +85,6 @@ public struct ReaderToolbarState: Equatable, Sendable {
 
     /// 当前页 / 当前位置是否已加书签。
     public var isBookmarked: Bool
-    /// TXT 画线模式是否开着。
-    public var isHighlightActive: Bool
     /// PDF 手写是否进行中。
     public var isInking: Bool
     /// PDF 注释是否可见。
@@ -99,7 +98,6 @@ public struct ReaderToolbarState: Equatable, Sendable {
 
     public init(
         isBookmarked: Bool = false,
-        isHighlightActive: Bool = false,
         isInking: Bool = false,
         annotationsVisible: Bool = true,
         isOutlineEnabled: Bool = true,
@@ -107,7 +105,6 @@ public struct ReaderToolbarState: Equatable, Sendable {
         isSpeaking: Bool = false
     ) {
         self.isBookmarked = isBookmarked
-        self.isHighlightActive = isHighlightActive
         self.isInking = isInking
         self.annotationsVisible = annotationsVisible
         self.isOutlineEnabled = isOutlineEnabled
@@ -191,18 +188,12 @@ public enum ReaderToolbar {
             return ReaderToolbarItem(kind: kind, title: "搜索", systemImage: "magnifyingglass")
 
         case .highlight:
-            if engine == .pdf {
-                return ReaderToolbarItem(
-                    kind: kind,
-                    title: state.isInking ? "结束画线" : "画线",
-                    systemImage: state.isInking ? "pencil.tip.crop.circle.fill" : "pencil.tip.crop.circle"
-                )
-            }
+            // 2026-12-31 起「画线」只剩 PDF 手写签绘这一条路；TXT 走长按选中 → 画线这一段，
+            // 不再有模式格，所以这里只有 ink 一个分支。
             return ReaderToolbarItem(
                 kind: kind,
-                title: state.isHighlightActive ? "画线（已开启，点段落画线）" : "画线",
-                systemImage: "highlighter",
-                isEmphasized: state.isHighlightActive
+                title: state.isInking ? "结束画线" : "画线",
+                systemImage: state.isInking ? "pencil.tip.crop.circle.fill" : "pencil.tip.crop.circle"
             )
 
         case .annotations:

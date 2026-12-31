@@ -11,8 +11,6 @@ import FileReaderCore
 public final class SettingsStore {
 
     public private(set) var global: ReaderSettings
-    /// 「问 AI」的开关 / 地址 / 模型 / 授权版本（T7）。默认关闭，没有授权就没有发送入口。
-    public private(set) var aiConfig: AIAssistantConfig
     private var overrides: [String: ReaderSettings.Override]
 
     /// 库根（Documents）。键相对它计算，所以换设备/换容器不影响。
@@ -21,7 +19,6 @@ public final class SettingsStore {
     private let defaults: UserDefaults
     private let globalKey = "reader.settings.global"
     private let overrideKey = "reader.settings.overrides"
-    private let aiKey = "reader.ai.config"
 
     public init(defaults: UserDefaults = .standard, rootURL: URL? = nil) {
         self.defaults = defaults
@@ -29,7 +26,6 @@ public final class SettingsStore {
             ?? FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
         self.global = Self.decode(ReaderSettings.self, from: defaults.data(forKey: globalKey)) ?? ReaderSettings()
-        self.aiConfig = Self.decode(AIAssistantConfig.self, from: defaults.data(forKey: aiKey)) ?? AIAssistantConfig()
 
         let stored = Self.decode([String: ReaderSettings.Override].self, from: defaults.data(forKey: overrideKey)) ?? [:]
         let migrated = Self.migrated(stored, rootURL: self.rootURL)
@@ -46,7 +42,6 @@ public final class SettingsStore {
     /// 否则阅读器里刚写的文件级覆盖，会被文件库那份陈旧副本的 `rekey` 直接抹掉。
     public func reload() {
         global = Self.decode(ReaderSettings.self, from: defaults.data(forKey: globalKey)) ?? global
-        aiConfig = Self.decode(AIAssistantConfig.self, from: defaults.data(forKey: aiKey)) ?? aiConfig
         let stored = Self.decode([String: ReaderSettings.Override].self, from: defaults.data(forKey: overrideKey)) ?? [:]
         let migrated = Self.migrated(stored, rootURL: rootURL)
         overrides = migrated
@@ -89,13 +84,6 @@ public final class SettingsStore {
         reload()
         overrides.removeValue(forKey: key(for: fileURL))
         persist()
-    }
-
-    /// 设置页：「问 AI」开关 / 地址 / 模型 / 授权版本。只存配置，不存正文与密钥。
-    public func updateAI(_ config: AIAssistantConfig) {
-        reload()
-        aiConfig = config
-        defaults.set(Self.encode(config), forKey: aiKey)
     }
 
     // MARK: - 跟随改名 / 移动（BUG 清单 B08 / B27）

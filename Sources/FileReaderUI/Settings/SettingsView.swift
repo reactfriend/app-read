@@ -43,20 +43,6 @@ public struct SettingsView: View {
 
                 Section {
                     NavigationLink {
-                        AIAssistantView()
-                    } label: {
-                        SettingsEntryRow(
-                            icon: "sparkles",
-                            title: "问 AI",
-                            subtitle: store.aiConfig.isEnabled
-                                ? (store.aiConfig.problem ?? "已开启：长按选中一句可提问")
-                                : "默认关闭；开启前会先给你看要发什么"
-                        )
-                    }
-                }
-
-                Section {
-                    NavigationLink {
                         AboutView()
                     } label: {
                         SettingsEntryRow(
@@ -229,10 +215,7 @@ struct AboutView: View {
                 LabeledContent("版本", value: "1.0.0")
             }
             Section("隐私") {
-                Text("默认不联网、不上传、无账号。全部文件、阅读记录与设置只保存在本机；删除的文件进回收站，30 天后自动清理。")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                Text("唯一例外是你主动开启的「问 AI」：开关默认关闭，开启前必须同意整页说明，每一次发送前都会显示这次要发的那段原文；关掉开关后不会再有任何请求。")
+                Text("完全离线：不联网、不上传、无账号。全部文件、阅读记录与设置只保存在本机；删除的文件进回收站，30 天后自动清理。")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
