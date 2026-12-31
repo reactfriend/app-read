@@ -62,6 +62,25 @@ public struct FRReaderToolbar<Leading: View, Trailing: View>: View {
         )
     }
 
+    /// 左右都没有额外内容时用它（EPUB 底栏：只有能力项，进度条在上方自己一层）。
+    public init(
+        items: [ReaderToolbarItem],
+        labelColor: Color,
+        surfaceColor: Color,
+        drawsChrome: Bool = true,
+        onTap: @escaping (ReaderToolbarItem.Kind) -> Void
+    ) where Leading == EmptyView, Trailing == EmptyView {
+        self.init(
+            items: items,
+            labelColor: labelColor,
+            surfaceColor: surfaceColor,
+            drawsChrome: drawsChrome,
+            onTap: onTap,
+            leading: { EmptyView() },
+            trailing: { EmptyView() }
+        )
+    }
+
     public var body: some View {
         HStack(spacing: Tokens.Spacing.xxs) {
             leading
